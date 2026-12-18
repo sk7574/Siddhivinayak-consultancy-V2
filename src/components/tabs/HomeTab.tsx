@@ -13,15 +13,24 @@ import {
   computeHomeDashboardStats,
   formatWelcomeDate,
 } from '../../utils/homeDashboardLogic';
+import type {ProductImportCategory} from '../../utils/productImportLogic';
 import type {ProductRecord} from '../../utils/productLogic';
 import type {ScheduleDraft} from '../../utils/scheduleLogic';
+import {ProductImportManager} from '../settings/ProductImportManager';
 
 interface HomeTabProps {
   username: string;
   onNavigate: (tab: MainTab) => void;
+  onProductImportCompleted?: (result: {
+    category: ProductImportCategory;
+    message: string;
+  }) => void;
 }
 
-export const HomeTab: React.FC<HomeTabProps> = ({onNavigate}) => {
+export const HomeTab: React.FC<HomeTabProps> = ({
+  onNavigate,
+  onProductImportCompleted,
+}) => {
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [basalDoses, setBasalDoses] = useState<ProductRecord[]>([]);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
@@ -227,6 +236,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({onNavigate}) => {
           </p>
         </button>
       </section>
+
+      <ProductImportManager onImportCompleted={onProductImportCompleted} />
     </div>
   );
 };

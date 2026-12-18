@@ -1,6 +1,6 @@
 import React from 'react';
 import {Pencil, Trash2} from 'lucide-react';
-import {formatSmartDose, type ProductRecord} from '../../utils/productLogic';
+import {formatSmartDose, getDoseBasisMeta, type ProductRecord} from '../../utils/productLogic';
 
 interface CatalogItemRowProps {
   prefix: 'product' | 'basal';
@@ -18,6 +18,7 @@ export const CatalogItemRow: React.FC<CatalogItemRowProps> = ({
   onDelete,
 }) => {
   const doseDisplay = formatSmartDose(item.doseValue, item.formulation);
+  const basisMeta = getDoseBasisMeta(prefix === 'basal' ? 'basal' : item.category);
 
   return (
     <li data-testid={`${prefix}-list-item`} className="py-3.5 first:pt-2 last:pb-1">
@@ -33,6 +34,11 @@ export const CatalogItemRow: React.FC<CatalogItemRowProps> = ({
           className={`shrink-0 whitespace-nowrap text-base font-bold tabular-nums ${doseTextColor}`}
         >
           {doseDisplay || '—'}
+          {doseDisplay && basisMeta && (
+            <span className="ml-1 text-xs font-normal text-[#2B2118]/65">
+              {basisMeta.shortSlashSuffix}
+            </span>
+          )}
         </span>
       </div>
       <p className="mt-1 text-xs text-[#2B2118]/70">

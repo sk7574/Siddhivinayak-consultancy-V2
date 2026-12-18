@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  downloadSampleProductCsv,
   isShareCancelledError,
   shareOrDownloadFile,
   type ExportPlatformAdapter,
@@ -293,3 +294,139 @@ test('shareOrDownloadFile invokes Web browserShare synchronously in the same use
   assert.deepEqual(unsupportedResult, {outcome: 'downloaded-fallback'});
   assert.deepEqual(downloads, ['Ramesh_18Dec2026.png']);
 });
+
+test('downloadSampleProductCsv preserves browser download and handles native Documents, scoped-storage retry, Share fallback, cancel, and errors', async () => {
+  const browserDownloads: string[] = [];
+  const webAdapter: ExportPlatformAdapter = {
+    isNativePlatform: () => false,
+    writeCacheFile: async () => {
+      throw new Error('Not native');
+    },
+    nativeShare: async () => {
+      throw new Error('Not native');
+    },
+    browserDownload: (_blob, fileName) => {
+      browserDownloads.push(fileName);
+    },
+  };
+
+  const webRes = await downloadSampleProductCsv(
+    'spray-sample.csv',
+    'Name,Dose,Unit\r\nScore,100,ml',
+    'Spray Products',
+    {platformOverride: webAdapter}
+  );
+  assert.deepEqual(webRes, {outcome: 'saved', fileName: 'spray-sample.csv'});
+  assert.deepEqual(browserDownloads, ['spray-sample.csv']);
+
+  // Native 1: primary Documents write succeeds directly
+  const savedNames: string[] = [];
+  const nativeOkAdapter: ExportPlatformAdapter = {
+    isNativePlatform: () => true,
+    writeCacheFile: async (f) => ({uri: `file:///cache/${f}`}),
+    savePublicFile: async (fileName) => {
+      savedNames.push(fileName);
+      return {uri: `file:///Documents/${fileName}`, folderName: 'Documents'};
+    },
+    nativeShare: async () => {
+      throw new Error('Should not open share sheet when Documents save succeeds');
+    },
+  };
+  const nativeOk = await downloadSampleProductCsv(
+    'drip-sample.csv',
+    'Name,Dose,Unit\r\nNPK,5,kg',
+    'Drip Products',
+    {platformOverride: nativeOkAdapter}
+  );
+  assert.deepEqual(nativeOk, {
+    outcome: 'saved',
+    fileName: 'drip-sample.csv',
+    savedFolder: 'Documents',
+  });
+  assert.deepEqual(savedNames, ['drip-sample.csv']);
+
+  // Native 2: primary filename throws EACCES (e.g. owned by old install) -> timestamped retry succeeds
+  const retryAttempts: string[] = [];
+  const fixedDate = new Date(2026, 11, 18, 10, 15, 30);
+  const retryAdapter: ExportPlatformAdapter = {
+    ...nativeOkAdapter,
+    savePublicFile: async (fileName) => {
+      retryAttempts.push(fileName);
+      if (fileName === 'basal-dose-sample.csv') {
+        throw new Error('EACCES: permission denied');
+      }
+      return {uri: `file:///Documents/${fileName}`, folderName: 'Documents'};
+    },
+  };
+  const retryRes = await downloadSampleProductCsv(
+    'basal-dose-sample.csv',
+    'Name,Dose,Unit\r\nDAP,50,gm',
+    'Basal Dose Products',
+    {platformOverride: retryAdapter, now: fixedDate}
+  );
+  assert.deepEqual(retryRes, {
+    outcome: 'saved',
+    fileName: 'basal-dose-sample_20261218_101530.csv',
+    savedFolder: 'Documents',
+  });
+  assert.deepEqual(retryAttempts, [
+    'basal-dose-sample.csv',
+    'basal-dose-sample_20261218_101530.csv',
+  ]);
+
+  // Native 3: Documents unavailable -> Share Sheet fallback succeeds
+  const sharedFiles: string[] = [];
+  const shareFallbackAdapter: ExportPlatformAdapter = {
+    isNativePlatform: () => true,
+    writeCacheFile: async (f) => ({uri: `file:///cache/${f}`}),
+    savePublicFile: async () => {
+      throw new Error('Storage permission denied');
+    },
+    nativeShare: async (opts) => {
+      sharedFiles.push(...opts.files);
+    },
+  };
+  const sharedRes = await downloadSampleProductCsv(
+    'spray-sample.csv',
+    'Name,Dose,Unit\r\nScore,100,ml',
+    'Spray Products',
+    {platformOverride: shareFallbackAdapter}
+  );
+  assert.deepEqual(sharedRes, {outcome: 'shared', fileName: 'spray-sample.csv'});
+  assert.deepEqual(sharedFiles, ['file:///cache/spray-sample.csv']);
+
+  // Native 4: Share fallback cancelled by user -> quiet cancelled outcome
+  const shareCancelAdapter: ExportPlatformAdapter = {
+    ...shareFallbackAdapter,
+    nativeShare: async () => {
+      throw new Error('Share canceled');
+    },
+  };
+  const cancelRes = await downloadSampleProductCsv(
+    'spray-sample.csv',
+    'Name,Dose,Unit\r\nScore,100,ml',
+    'Spray Products',
+    {platformOverride: shareCancelAdapter}
+  );
+  assert.deepEqual(cancelRes, {outcome: 'cancelled', fileName: 'spray-sample.csv'});
+
+  // Native 5: Both Documents and Share fail -> surfaces real clear error
+  const failAllAdapter: ExportPlatformAdapter = {
+    isNativePlatform: () => true,
+    writeCacheFile: async () => {
+      throw new Error('Cache write failed');
+    },
+    savePublicFile: async () => {
+      throw new Error('Documents permission denied');
+    },
+    nativeShare: async () => {},
+  };
+  await assert.rejects(
+    () =>
+      downloadSampleProductCsv('spray-sample.csv', 'Name,Dose,Unit', 'Spray Products', {
+        platformOverride: failAllAdapter,
+      }),
+    /Documents permission denied/
+  );
+});
+

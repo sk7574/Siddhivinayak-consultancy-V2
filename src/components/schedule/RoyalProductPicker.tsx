@@ -4,6 +4,7 @@ import {useBackNavigationLayer} from '../../hooks/useBackNavigationLayer';
 import {
   filterAndSortCatalog,
   formatSmartDose,
+  getDoseBasisMeta,
   type ProductRecord,
   type ProductSortFilter,
 } from '../../utils/productLogic';
@@ -53,6 +54,7 @@ export const RoyalProductPicker: React.FC<RoyalProductPickerProps> = ({
   }, [open]);
 
   const categoryLabel = getScheduleCategoryLabel(category);
+  const basisMeta = getDoseBasisMeta(category);
   const isSpray = category === 'spray';
   const filteredProducts = filterAndSortCatalog(strictProducts, searchQuery, sortBy);
 
@@ -106,6 +108,7 @@ export const RoyalProductPicker: React.FC<RoyalProductPickerProps> = ({
                 </h4>
                 <p className="text-xs text-[#E8D5A3]">
                   Showing only {categoryLabel} items ({strictProducts.length})
+                  {basisMeta ? ` · ${basisMeta.doseBasisLabel}` : ''}
                 </p>
               </div>
               <button
@@ -208,14 +211,22 @@ export const RoyalProductPicker: React.FC<RoyalProductPickerProps> = ({
                           }`}
                         >
                           <span className="min-w-0 flex-1 text-sm font-semibold text-[#2B2118]">
-                            {product.name} -{' '}
-                            <span
-                              className={`font-bold tabular-nums ${
-                                isSpray ? 'text-[#5C0A1E]' : 'text-[#0B3D2E]'
-                              }`}
-                            >
-                              {doseText}
-                            </span>
+                            {product.name}
+                            {doseText ? ' - ' : ''}
+                            {doseText && (
+                              <span
+                                className={`font-bold tabular-nums ${
+                                  isSpray ? 'text-[#5C0A1E]' : 'text-[#0B3D2E]'
+                                }`}
+                              >
+                                {doseText}
+                              </span>
+                            )}
+                            {doseText && basisMeta && (
+                              <span className="ml-1 text-xs font-normal text-[#2B2118]/65">
+                                {basisMeta.shortSlashSuffix}
+                              </span>
+                            )}
                           </span>
                           {alreadyAdded ? (
                             <span

@@ -26,6 +26,62 @@ export interface ValidateProductOptions {
   requireCategory?: boolean;
 }
 
+export type DoseBasisCategory = 'spray' | 'drip' | 'basal';
+
+export interface DoseBasisMeta {
+  /** e.g. "Dose per 200 L water" | "Dose per acre" | "Dose per plant" */
+  doseBasisLabel: string;
+  /** e.g. "per 200 L water" | "per acre" | "per plant" */
+  perBasisPhrase: string;
+  /** e.g. "/ 200 L" | "/ acre" | "/ plant" */
+  shortSlashSuffix: string;
+  /** e.g. "Dose in file should be per 200 L water" */
+  importBoxHelperText: string;
+  /** e.g. "Dose (per 200 L water)" */
+  formFieldLabel: string;
+}
+
+export const DOSE_BASIS_BY_CATEGORY: Record<DoseBasisCategory, DoseBasisMeta> = {
+  spray: {
+    doseBasisLabel: 'Dose per 200 L water',
+    perBasisPhrase: 'per 200 L water',
+    shortSlashSuffix: '/ 200 L',
+    importBoxHelperText: 'Dose in file should be per 200 L water',
+    formFieldLabel: 'Dose (per 200 L water)',
+  },
+  drip: {
+    doseBasisLabel: 'Dose per acre',
+    perBasisPhrase: 'per acre',
+    shortSlashSuffix: '/ acre',
+    importBoxHelperText: 'Dose in file should be per acre',
+    formFieldLabel: 'Dose (per acre)',
+  },
+  basal: {
+    doseBasisLabel: 'Dose per plant',
+    perBasisPhrase: 'per plant',
+    shortSlashSuffix: '/ plant',
+    importBoxHelperText: 'Dose in file should be per plant',
+    formFieldLabel: 'Dose (per plant)',
+  },
+};
+
+export function getDoseBasisMeta(
+  category:
+    | DoseBasisCategory
+    | ProductCategory
+    | 'Basal'
+    | 'Basal Dose'
+    | null
+    | undefined
+): DoseBasisMeta | null {
+  if (!category) return null;
+  const normalized = category.trim().toLowerCase();
+  if (normalized === 'spray') return DOSE_BASIS_BY_CATEGORY.spray;
+  if (normalized === 'drip') return DOSE_BASIS_BY_CATEGORY.drip;
+  if (normalized === 'basal' || normalized === 'basal dose') return DOSE_BASIS_BY_CATEGORY.basal;
+  return null;
+}
+
 export function formatCleanNumber(value: number): string {
   const rounded = Math.round(value * 1000) / 1000;
   return Number.isInteger(rounded) ? String(rounded) : String(parseFloat(rounded.toFixed(3)));

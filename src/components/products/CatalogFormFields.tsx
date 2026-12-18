@@ -2,6 +2,8 @@ import React from 'react';
 import {Droplets, Sprout} from 'lucide-react';
 import {
   formatSmartDose,
+  getDoseBasisMeta,
+  type DoseBasisCategory,
   type FormulationType,
   type ProductCategory,
 } from '../../utils/productLogic';
@@ -10,6 +12,7 @@ interface CatalogFormFieldsProps {
   idPrefix: string;
   showCategory?: boolean;
   category?: ProductCategory | null;
+  basisCategory?: DoseBasisCategory | null;
   onCategoryChange?: (category: ProductCategory) => void;
   nameLabel: string;
   namePlaceholder: string;
@@ -30,6 +33,7 @@ export const CatalogFormFields: React.FC<CatalogFormFieldsProps> = ({
   idPrefix,
   showCategory = false,
   category = null,
+  basisCategory = null,
   onCategoryChange,
   nameLabel,
   namePlaceholder,
@@ -45,6 +49,7 @@ export const CatalogFormFields: React.FC<CatalogFormFieldsProps> = ({
   onInfoChange,
   accentRingClass,
 }) => {
+  const activeBasis = getDoseBasisMeta(basisCategory ?? category);
   const parsedDose = Number(doseRaw);
   const livePreview =
     doseRaw.trim() !== '' && Number.isFinite(parsedDose) && parsedDose > 0
@@ -152,9 +157,10 @@ export const CatalogFormFields: React.FC<CatalogFormFieldsProps> = ({
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <label
             htmlFor={`${idPrefix}-dose`}
+            data-testid={`${idPrefix}-dose-label`}
             className="text-sm font-semibold text-[#2B2118]"
           >
-            Dose / Praman
+            {activeBasis ? activeBasis.formFieldLabel : 'Dose / Praman'}
           </label>
           {livePreview && (
             <span

@@ -1,6 +1,7 @@
 import {Capacitor} from '@capacitor/core';
 import {Directory, Filesystem} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
+import {buildTimestampedSampleFileName} from './productImportLogic';
 
 export type ExportMode = 'share' | 'download';
 
@@ -360,3 +361,103 @@ export async function shareOrDownloadFile(
   runBrowserDownload(blob, fileName);
   return {outcome: 'downloaded-fallback'};
 }
+
+export interface SampleCsvDownloadResult {
+  outcome: 'saved' | 'shared' | 'cancelled';
+  fileName: string;
+  savedFolder?: string;
+}
+
+export interface SampleCsvDownloadOptions {
+  platformOverride?: ExportPlatformAdapter;
+  now?: Date;
+}
+
+/**
+ * Saves/downloads a sample CSV template safely across both Browser and Android APK:
+ * - Browser: normal file download.
+ * - Android APK: saves directly to Documents folder; if an older install owns the target filename
+ *   (or Documents throws under scoped storage), retries with a timestamped name and falls back
+ *   to Android Share Sheet so the user can save or share the sample CSV cleanly.
+ */
+export async function downloadSampleProductCsv(
+  sampleFileName: string,
+  csvContent: string,
+  boxTitle: string,
+  options: SampleCsvDownloadOptions = {}
+): Promise<SampleCsvDownloadResult> {
+  const mimeType = 'text/csv;charset=utf-8';
+  const blob = new Blob([csvContent], {type: mimeType});
+  const isNative = options.platformOverride
+    ? options.platformOverride.isNativePlatform()
+    : Capacitor.isNativePlatform();
+
+  if (!isNative) {
+    await shareOrDownloadFile(sampleFileName, blob, mimeType, {
+      mode: 'download',
+      title: sampleFileName,
+      text: `${boxTitle} Sample CSV`,
+      platformOverride: options.platformOverride,
+    });
+    return {
+      outcome: 'saved',
+      fileName: sampleFileName,
+    };
+  }
+
+  try {
+    const res = await shareOrDownloadFile(sampleFileName, blob, mimeType, {
+      mode: 'download',
+      title: sampleFileName,
+      text: `${boxTitle} Sample CSV`,
+      platformOverride: options.platformOverride,
+    });
+    return {
+      outcome: 'saved',
+      fileName: sampleFileName,
+      savedFolder: res.savedFolder ?? 'Documents',
+    };
+  } catch (primaryErr) {
+    const timestampedName = buildTimestampedSampleFileName(sampleFileName, options.now);
+    try {
+      const retryRes = await shareOrDownloadFile(timestampedName, blob, mimeType, {
+        mode: 'download',
+        title: timestampedName,
+        text: `${boxTitle} Sample CSV`,
+        platformOverride: options.platformOverride,
+      });
+      return {
+        outcome: 'saved',
+        fileName: timestampedName,
+        savedFolder: retryRes.savedFolder ?? 'Documents',
+      };
+    } catch {
+      try {
+        const shareRes = await shareOrDownloadFile(sampleFileName, blob, mimeType, {
+          mode: 'share',
+          title: sampleFileName,
+          text: `${boxTitle} Sample CSV`,
+          dialogTitle: `Save or Share ${sampleFileName}`,
+          platformOverride: options.platformOverride,
+        });
+        if (shareRes.outcome === 'cancelled') {
+          return {
+            outcome: 'cancelled',
+            fileName: sampleFileName,
+          };
+        }
+        return {
+          outcome: 'shared',
+          fileName: sampleFileName,
+        };
+      } catch (shareErr) {
+        const primaryMsg = primaryErr instanceof Error ? primaryErr.message : '';
+        const shareMsg = shareErr instanceof Error ? shareErr.message : '';
+        throw new Error(
+          primaryMsg || shareMsg || `Could not save ${sampleFileName} on this device.`
+        );
+      }
+    }
+  }
+}
+

@@ -6,10 +6,12 @@ import {
   Droplets,
   FileSpreadsheet,
   Layers,
+  Loader2,
   Sprout,
   Upload,
   X,
 } from 'lucide-react';
+import {Capacitor} from '@capacitor/core';
 import {
   DATA_UPDATED_EVENT,
   commitImportedCatalogItems,
@@ -17,19 +19,27 @@ import {
   getAllProducts,
 } from '../../db/storage';
 import {useBackNavigationLayer} from '../../hooks/useBackNavigationLayer';
-import {shareOrDownloadFile} from '../../utils/exportFile';
+import {downloadSampleProductCsv} from '../../utils/exportFile';
 import {
   ALREADY_EXISTS_LABEL,
+  FILE_READ_FAILED_MESSAGE,
+  FILE_TOO_LARGE_MESSAGE,
+  MAX_IMPORT_FILE_SIZE_BYTES,
   NO_PRODUCTS_FOUND_MESSAGE,
   PRODUCT_IMPORT_BOXES,
+  TOO_MANY_PRODUCTS_MESSAGE,
   annotateImportPreviewRows,
   buildProductImportPlan,
+  decodeUtf8Bytes,
+  detectImportFileKind,
+  extractCleanImportFileName,
   filterCatalogRecordsForImportCategory,
   formatImportResultMessage,
+  getProductImportAcceptValue,
   getProductImportBoxConfig,
-  isExcelFileName,
   parseProductsFromCsv,
   parseProductsFromExcelBuffer,
+  readFileAsBytesWithFallback,
   type DuplicateImportHandling,
   type ImportedProductPreviewRow,
   type ProductImportCategory,
@@ -64,6 +74,7 @@ export const ProductImportManager: React.FC<ProductImportManagerProps> = ({
   const [preview, setPreview] = useState<ActiveCsvPreview | null>(null);
   const [existingCategoryItems, setExistingCategoryItems] = useState<ProductRecord[]>([]);
   const [duplicateHandling, setDuplicateHandling] = useState<DuplicateImportHandling>('skip');
+  const [readingFile, setReadingFile] = useState(false);
   const [importing, setImporting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
@@ -114,30 +125,114 @@ export const ProductImportManager: React.FC<ProductImportManagerProps> = ({
     [annotatedPreviewRows]
   );
 
+  const importAcceptValue = useMemo(
+    () => getProductImportAcceptValue(Capacitor.isNativePlatform()),
+    []
+  );
+
   const handleOpenFilePicker = (category: ProductImportCategory) => {
-    if (importing) return;
+    if (importing || readingFile) return;
     activeUploadCategoryRef.current = category;
     setErrorMessage('');
     setStatusMessage('');
-    fileInputRef.current?.click();
+    try {
+      const input = fileInputRef.current;
+      if (!input) {
+        throw new Error('File picker is not ready. Please try again.');
+      }
+      input.value = '';
+      input.click();
+    } catch {
+      const message = 'Unable to open the file picker on this device. Please try again.';
+      setErrorMessage(message);
+      showErrorToast(message);
+    }
   };
 
+  const handleFilePickerCancelled = useCallback(() => {
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+    setReadingFile(false);
+  }, []);
+
+  useEffect(() => {
+    const input = fileInputRef.current;
+    if (!input) return;
+    input.addEventListener('cancel', handleFilePickerCancelled);
+    return () => {
+      input.removeEventListener('cancel', handleFilePickerCancelled);
+    };
+  }, [handleFilePickerCancelled]);
+
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const inputEl = e.currentTarget;
     const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
+    if (!file) {
+      inputEl.value = '';
+      return;
+    }
 
     const category = activeUploadCategoryRef.current;
+    const displayFileName = extractCleanImportFileName(file.name, 'selected-file');
     setErrorMessage('');
     setStatusMessage('');
 
+    if (file.size > MAX_IMPORT_FILE_SIZE_BYTES) {
+      inputEl.value = '';
+      setPreview(null);
+      setExistingCategoryItems([]);
+      setErrorMessage(FILE_TOO_LARGE_MESSAGE);
+      showErrorToast(FILE_TOO_LARGE_MESSAGE);
+      return;
+    }
+
+    const likelyExcel = detectImportFileKind(displayFileName, file.type) === 'excel';
+    if (likelyExcel) {
+      setReadingFile(true);
+    }
+
     try {
-      const [parsed, existingForCategory] = await Promise.all([
-        isExcelFileName(file.name)
-          ? file.arrayBuffer().then((buffer) => parseProductsFromExcelBuffer(buffer))
-          : file.text().then((text) => parseProductsFromCsv(text)),
+      const [bytes, existingForCategory] = await Promise.all([
+        (async () => {
+          if (likelyExcel) {
+            // Yield a macrotask so React paints "Reading file..." before reading/parsing
+            await new Promise((resolve) => setTimeout(resolve, 0));
+          }
+          return readFileAsBytesWithFallback(file);
+        })(),
         refreshExistingCategoryItems(category).catch(() => [] as ProductRecord[]),
       ]);
+
+      // Re-check exact byte size after reading (Android content:// URIs may report size 0 beforehand)
+      if (bytes.byteLength > MAX_IMPORT_FILE_SIZE_BYTES) {
+        setPreview(null);
+        setExistingCategoryItems([]);
+        setErrorMessage(FILE_TOO_LARGE_MESSAGE);
+        showErrorToast(FILE_TOO_LARGE_MESSAGE);
+        return;
+      }
+
+      const detectedKind = detectImportFileKind(displayFileName, file.type, bytes);
+      let parsed;
+      if (detectedKind === 'excel') {
+        if (!likelyExcel) {
+          setReadingFile(true);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        parsed = await parseProductsFromExcelBuffer(bytes);
+      } else {
+        const text = decodeUtf8Bytes(bytes);
+        parsed = parseProductsFromCsv(text);
+      }
+
+      if (parsed.exceededMaxRows) {
+        setPreview(null);
+        setExistingCategoryItems([]);
+        setErrorMessage(TOO_MANY_PRODUCTS_MESSAGE);
+        showErrorToast(TOO_MANY_PRODUCTS_MESSAGE);
+        return;
+      }
 
       if (parsed.rows.length === 0) {
         setPreview(null);
@@ -151,14 +246,21 @@ export const ProductImportManager: React.FC<ProductImportManagerProps> = ({
       setDuplicateHandling('skip');
       setPreview({
         category,
-        fileName: file.name,
+        fileName: displayFileName,
         rows: parsed.rows,
       });
-    } catch {
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message === FILE_READ_FAILED_MESSAGE
+          ? FILE_READ_FAILED_MESSAGE
+          : NO_PRODUCTS_FOUND_MESSAGE;
       setPreview(null);
       setExistingCategoryItems([]);
-      setErrorMessage(NO_PRODUCTS_FOUND_MESSAGE);
-      showErrorToast(NO_PRODUCTS_FOUND_MESSAGE);
+      setErrorMessage(message);
+      showErrorToast(message);
+    } finally {
+      inputEl.value = '';
+      setReadingFile(false);
     }
   };
 
@@ -170,28 +272,31 @@ export const ProductImportManager: React.FC<ProductImportManagerProps> = ({
     setDownloadingSample(category);
 
     try {
-      const blob = new Blob([config.sampleCsvContent], {type: 'text/csv;charset=utf-8'});
-      const {savedFolder} = await shareOrDownloadFile(
+      const result = await downloadSampleProductCsv(
         config.sampleFileName,
-        blob,
-        'text/csv;charset=utf-8',
-        {
-          mode: 'download',
-          title: config.sampleFileName,
-          text: `${config.boxTitle} Sample CSV`,
-        }
+        config.sampleCsvContent,
+        config.boxTitle
       );
 
-      if (savedFolder) {
-        setStatusMessage(`Sample file saved to ${savedFolder} folder (${config.sampleFileName}).`);
-        showSuccessToast(`Saved ${config.sampleFileName} to ${savedFolder} ✓`);
+      if (result.outcome === 'cancelled') {
+        return;
+      }
+
+      if (result.outcome === 'shared') {
+        setStatusMessage(`Sample file ready to save or share (${result.fileName}).`);
+        showSuccessToast('Sample file saved ✓');
+      } else if (result.savedFolder) {
+        setStatusMessage(`Sample file saved to ${result.savedFolder} folder (${result.fileName}).`);
+        showSuccessToast('Sample file saved ✓');
       } else {
-        setStatusMessage(`Downloaded sample file (${config.sampleFileName}).`);
-        showSuccessToast(`${config.sampleFileName} downloaded ✓`);
+        setStatusMessage(`Sample file saved (${result.fileName}).`);
+        showSuccessToast('Sample file saved ✓');
       }
     } catch (err) {
       const message =
-        err instanceof Error ? err.message : `Could not download ${config.sampleFileName}.`;
+        err instanceof Error && err.message
+          ? err.message
+          : `Could not download ${config.sampleFileName}.`;
       setErrorMessage(message);
       showErrorToast(message);
     } finally {
@@ -293,12 +398,23 @@ export const ProductImportManager: React.FC<ProductImportManagerProps> = ({
       <input
         ref={fileInputRef}
         type="file"
-        accept=".csv,.xlsx,.xls,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        accept={importAcceptValue}
         onChange={(e) => void handleFileSelected(e)}
         aria-label="Select CSV or Excel product file to import"
         data-testid="product-import-file-input"
         className="sr-only"
       />
+
+      {readingFile && (
+        <div
+          role="status"
+          data-testid="product-import-reading"
+          className="mt-4 flex items-center gap-2.5 rounded-xl border border-[#E8D5A3] bg-[#FFF8EC] px-4 py-3 text-sm font-medium text-[#5C0A1E]"
+        >
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+          <span>Reading file...</span>
+        </div>
+      )}
 
       {errorMessage && (
         <div
@@ -329,34 +445,35 @@ export const ProductImportManager: React.FC<ProductImportManagerProps> = ({
           data-testid="product-import-preview"
           className="mt-4 rounded-xl border border-[#C9A227]/70 bg-[#FFF8EC]/60 p-4"
         >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h3
-                id="import-preview-heading"
-                className="font-display text-lg font-bold text-[#5C0A1E]"
-              >
-                {previewConfig.previewHeading}
-              </h3>
-              <p className="mt-0.5 text-xs sm:text-sm font-semibold text-[#0B3D2E]">
-                <span data-testid="import-preview-count">
-                  {annotatedPreviewRows.length}{' '}
-                  {annotatedPreviewRows.length === 1 ? 'product' : 'products'} found
+          <div className="space-y-1">
+            <h3
+              id="import-preview-heading"
+              className="font-display text-lg font-bold text-[#5C0A1E]"
+            >
+              {previewConfig.previewHeading}
+            </h3>
+            <p
+              data-testid="import-preview-dose-basis"
+              className="text-xs font-normal text-[#2B2118]/75"
+            >
+              {previewConfig.doseBasisLabel}
+            </p>
+            <p className="text-xs sm:text-sm font-semibold text-[#0B3D2E]">
+              <span data-testid="import-preview-count">
+                {annotatedPreviewRows.length}{' '}
+                {annotatedPreviewRows.length === 1 ? 'product' : 'products'} found
+              </span>
+              {duplicateCount > 0 && (
+                <span
+                  data-testid="import-preview-duplicate-count"
+                  className="font-medium text-[#5C0A1E]"
+                >
+                  {' '}
+                  · {duplicateCount} already {duplicateCount === 1 ? 'exists' : 'exist'}
                 </span>
-                {duplicateCount > 0 && (
-                  <span
-                    data-testid="import-preview-duplicate-count"
-                    className="font-medium text-[#5C0A1E]"
-                  >
-                    {' '}
-                    · {duplicateCount} already {duplicateCount === 1 ? 'exists' : 'exist'}
-                  </span>
-                )}
-                <span className="font-normal text-[#2B2118]/70"> · {preview.fileName}</span>
-              </p>
-            </div>
-            <span className="text-xs font-medium text-[#2B2118]/70">
-              {previewConfig.doseMeaning}
-            </span>
+              )}
+              <span className="font-normal text-[#2B2118]/70"> · {preview.fileName}</span>
+            </p>
           </div>
 
           {annotatedPreviewRows.length === 0 ? (
@@ -507,7 +624,12 @@ export const ProductImportManager: React.FC<ProductImportManagerProps> = ({
                     <h3 className={`font-display text-base font-bold ${titleClass}`}>
                       {box.boxTitle}
                     </h3>
-                    <p className="text-xs text-[#2B2118]/75">{box.doseMeaning}</p>
+                    <p
+                      data-testid={`import-box-helper-${box.category}`}
+                      className="text-xs font-normal text-[#2B2118]/75"
+                    >
+                      {box.importBoxHelperText}
+                    </p>
                   </div>
                 </div>
 
@@ -516,7 +638,8 @@ export const ProductImportManager: React.FC<ProductImportManagerProps> = ({
                     type="button"
                     data-testid={`import-file-button-${box.category}`}
                     onClick={() => handleOpenFilePicker(box.category)}
-                    className="inline-flex min-h-[42px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#5C0A1E] px-4 py-2 text-xs sm:text-sm font-semibold text-[#FFF8EC] shadow-sm transition-colors hover:bg-[#5C0A1E]/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A227] whitespace-nowrap"
+                    disabled={readingFile || importing}
+                    className="inline-flex min-h-[42px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#5C0A1E] px-4 py-2 text-xs sm:text-sm font-semibold text-[#FFF8EC] shadow-sm transition-colors hover:bg-[#5C0A1E]/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A227] disabled:opacity-50 whitespace-nowrap"
                   >
                     <Upload className="h-4 w-4 shrink-0" />
                     <span>Import File</span>
@@ -526,7 +649,7 @@ export const ProductImportManager: React.FC<ProductImportManagerProps> = ({
                     type="button"
                     data-testid={`sample-file-button-${box.category}`}
                     onClick={() => void handleDownloadSample(box.category)}
-                    disabled={isDownloading}
+                    disabled={isDownloading || readingFile}
                     className="inline-flex min-h-[42px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl border border-[#E8D5A3] bg-[#FFFFFF] px-4 py-2 text-xs sm:text-sm font-semibold text-[#0B3D2E] transition-colors hover:border-[#0B3D2E]/50 hover:bg-[#0B3D2E]/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A227] disabled:opacity-50 whitespace-nowrap"
                   >
                     <Download className="h-4 w-4 shrink-0" />

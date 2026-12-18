@@ -1,5 +1,10 @@
-import * as XLSX from 'xlsx';
-import type {FormulationType, ProductCategory, ProductRecord} from './productLogic';
+import type * as XLSXTypes from 'xlsx';
+import {
+  DOSE_BASIS_BY_CATEGORY,
+  type FormulationType,
+  type ProductCategory,
+  type ProductRecord,
+} from './productLogic';
 
 export type ProductImportCategory = 'spray' | 'basal' | 'drip';
 export type DuplicateImportHandling = 'skip' | 'update';
@@ -8,7 +13,8 @@ export interface ProductImportBoxConfig {
   category: ProductImportCategory;
   boxTitle: string;
   previewHeading: string;
-  doseMeaning: string;
+  doseBasisLabel: string;
+  importBoxHelperText: string;
   sampleFileName: string;
   sampleCsvContent: string;
 }
@@ -52,6 +58,7 @@ export interface ProductImportPlan {
 export interface ProductImportParseResult {
   rows: ImportedProductPreviewRow[];
   hasValidStructure: boolean;
+  exceededMaxRows?: boolean;
   recognizedColumns: {
     nameHeader: string | null;
     doseHeader: string | null;
@@ -59,8 +66,46 @@ export interface ProductImportParseResult {
   };
 }
 
+export const MAX_IMPORT_FILE_SIZE_BYTES = 5 * 1024 * 1024;
+export const MAX_IMPORT_PRODUCT_ROWS = 5000;
+
+export const FILE_TOO_LARGE_MESSAGE =
+  'File is too large. Please use a file smaller than 5 MB.';
+export const TOO_MANY_PRODUCTS_MESSAGE =
+  'Too many products in this file (max 5000).';
+export const FILE_READ_FAILED_MESSAGE =
+  'Could not read the selected file. Please try selecting it again from Files or Downloads.';
+
 export const NO_PRODUCTS_FOUND_MESSAGE =
   'No products found in this file. Please check the format or download the Sample File.';
+
+export const BROWSER_PRODUCT_IMPORT_ACCEPT = [
+  '.csv',
+  '.xlsx',
+  '.xls',
+  'text/csv',
+  'text/comma-separated-values',
+  'application/csv',
+  'application/x-csv',
+  'text/x-comma-separated-values',
+  'text/x-csv',
+  'application/vnd.ms-excel',
+  'application/msexcel',
+  'application/x-msexcel',
+  'application/x-ms-excel',
+  'application/x-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+].join(',');
+
+export const ANDROID_PRODUCT_IMPORT_ACCEPT = [
+  BROWSER_PRODUCT_IMPORT_ACCEPT,
+  'text/plain',
+  'application/octet-stream',
+].join(',');
+
+export function getProductImportAcceptValue(isNativePlatform: boolean): string {
+  return isNativePlatform ? ANDROID_PRODUCT_IMPORT_ACCEPT : BROWSER_PRODUCT_IMPORT_ACCEPT;
+}
 
 export const ALREADY_EXISTS_LABEL = 'Already exists';
 
@@ -72,7 +117,8 @@ export const PRODUCT_IMPORT_BOXES: readonly ProductImportBoxConfig[] = [
     category: 'spray',
     boxTitle: 'Spray Products',
     previewHeading: 'Import Spray Products',
-    doseMeaning: 'Dose is per 200 litres of water',
+    doseBasisLabel: DOSE_BASIS_BY_CATEGORY.spray.doseBasisLabel,
+    importBoxHelperText: DOSE_BASIS_BY_CATEGORY.spray.importBoxHelperText,
     sampleFileName: 'spray-sample.csv',
     sampleCsvContent: [
       'Name,Dose,Unit',
@@ -85,7 +131,8 @@ export const PRODUCT_IMPORT_BOXES: readonly ProductImportBoxConfig[] = [
     category: 'basal',
     boxTitle: 'Basal Dose Products',
     previewHeading: 'Import Basal Dose Products',
-    doseMeaning: 'Dose is per plant',
+    doseBasisLabel: DOSE_BASIS_BY_CATEGORY.basal.doseBasisLabel,
+    importBoxHelperText: DOSE_BASIS_BY_CATEGORY.basal.importBoxHelperText,
     sampleFileName: 'basal-dose-sample.csv',
     sampleCsvContent: [
       'Name,Dose,Unit',
@@ -98,7 +145,8 @@ export const PRODUCT_IMPORT_BOXES: readonly ProductImportBoxConfig[] = [
     category: 'drip',
     boxTitle: 'Drip Products',
     previewHeading: 'Import Drip Products',
-    doseMeaning: 'Dose is per acre',
+    doseBasisLabel: DOSE_BASIS_BY_CATEGORY.drip.doseBasisLabel,
+    importBoxHelperText: DOSE_BASIS_BY_CATEGORY.drip.importBoxHelperText,
     sampleFileName: 'drip-sample.csv',
     sampleCsvContent: [
       'Name,Dose,Unit',
@@ -565,6 +613,19 @@ export function parseProductRowsFromTable(
       continue;
     }
 
+    if (parsedRows.length >= MAX_IMPORT_PRODUCT_ROWS) {
+      return {
+        rows: [],
+        hasValidStructure: true,
+        exceededMaxRows: true,
+        recognizedColumns: {
+          nameHeader,
+          doseHeader,
+          unitHeader,
+        },
+      };
+    }
+
     const rawDose = doseColIndex !== -1 ? String(row[doseColIndex] ?? '') : '';
     const rawUnit = unitColIndex !== -1 ? String(row[unitColIndex] ?? '') : '';
     const {dose, unit} = splitDoseAndUnit(rawDose, rawUnit);
@@ -580,6 +641,7 @@ export function parseProductRowsFromTable(
   return {
     rows: parsedRows,
     hasValidStructure: true,
+    exceededMaxRows: false,
     recognizedColumns: {
       nameHeader,
       doseHeader,
@@ -593,9 +655,184 @@ export function parseProductsFromCsv(csvText: string): ProductImportParseResult 
   return parseProductRowsFromTable(table);
 }
 
+const EXCEL_MIME_TYPES = new Set([
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel',
+  'application/msexcel',
+  'application/x-msexcel',
+  'application/x-ms-excel',
+  'application/x-excel',
+  'application/xls',
+  'application/xlsx',
+]);
+
+export function extractCleanImportFileName(
+  rawName: string,
+  fallback = 'imported-products'
+): string {
+  const trimmed = (rawName ?? '').trim();
+  if (!trimmed) return fallback;
+
+  let candidate = trimmed;
+  try {
+    candidate = decodeURIComponent(candidate);
+  } catch {
+    // Keep original if malformed percent-encoding
+  }
+
+  // Strip query/fragment if content URI leaked parameters into name
+  candidate = candidate.split('?')[0].split('#')[0];
+  // Extract terminal path segment if content/provider path was included (e.g. primary:Download/file.csv)
+  const lastSlash = Math.max(candidate.lastIndexOf('/'), candidate.lastIndexOf('\\'));
+  if (lastSlash !== -1) {
+    candidate = candidate.slice(lastSlash + 1);
+  }
+  const colonIdx = candidate.lastIndexOf(':');
+  if (colonIdx !== -1 && colonIdx < candidate.length - 1) {
+    const afterColon = candidate.slice(colonIdx + 1).trim();
+    if (afterColon) {
+      candidate = afterColon;
+    }
+  }
+
+  return candidate.trim() || fallback;
+}
+
+export function isCsvFileName(fileName: string): boolean {
+  const clean = extractCleanImportFileName(fileName, '').toLowerCase();
+  return clean.endsWith('.csv');
+}
+
 export function isExcelFileName(fileName: string): boolean {
-  const lower = fileName.trim().toLowerCase();
-  return lower.endsWith('.xlsx') || lower.endsWith('.xls');
+  const clean = extractCleanImportFileName(fileName, '').toLowerCase();
+  return clean.endsWith('.xlsx') || clean.endsWith('.xls');
+}
+
+export function isExcelMimeType(mimeType: string): boolean {
+  const normalized = (mimeType ?? '').split(';')[0].trim().toLowerCase();
+  return normalized.length > 0 && EXCEL_MIME_TYPES.has(normalized);
+}
+
+/**
+ * Inspects leading magic bytes for Excel workbooks:
+ * - XLSX (ZIP container): 50 4B 03 04 ("PK\x03\x04") or empty ZIP 50 4B 05 06
+ * - XLS (OLE2 Compound Binary): D0 CF 11 E0 A1 B1 1A E1
+ */
+export function isExcelMagicBytes(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < 4) return false;
+  // ZIP / XLSX
+  if (
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    ((bytes[2] === 0x03 && bytes[3] === 0x04) || (bytes[2] === 0x05 && bytes[3] === 0x06))
+  ) {
+    return true;
+  }
+  // OLE2 / legacy XLS
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0xd0 &&
+    bytes[1] === 0xcf &&
+    bytes[2] === 0x11 &&
+    bytes[3] === 0xe0 &&
+    bytes[4] === 0xa1 &&
+    bytes[5] === 0xb1 &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0xe1
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function detectImportFileKind(
+  fileName: string,
+  mimeType: string,
+  bytes?: Uint8Array
+): 'excel' | 'csv' {
+  if (bytes && isExcelMagicBytes(bytes)) {
+    return 'excel';
+  }
+  if (isExcelFileName(fileName)) {
+    return 'excel';
+  }
+  // Some Android/Windows environments report CSV files with application/vnd.ms-excel MIME;
+  // trust explicit `.csv` extension over MIME when magic bytes are not binary Excel.
+  if (isCsvFileName(fileName)) {
+    return 'csv';
+  }
+  if (isExcelMimeType(mimeType)) {
+    return 'excel';
+  }
+  return 'csv';
+}
+
+export async function readFileAsBytesWithFallback(file: File): Promise<Uint8Array> {
+  if (typeof file.arrayBuffer === 'function') {
+    try {
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      if (bytes.byteLength > 0 || file.size === 0) {
+        return bytes;
+      }
+    } catch {
+      // Fall back to FileReader for Android WebView content:// URI streams
+    }
+  }
+
+  if (typeof FileReader !== 'undefined') {
+    const buffer = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (reader.result instanceof ArrayBuffer) {
+          resolve(reader.result);
+        } else {
+          reject(new Error(FILE_READ_FAILED_MESSAGE));
+        }
+      };
+      reader.onerror = () => reject(new Error(FILE_READ_FAILED_MESSAGE));
+      reader.onabort = () => reject(new Error(FILE_READ_FAILED_MESSAGE));
+      reader.readAsArrayBuffer(file);
+    });
+    return new Uint8Array(buffer);
+  }
+
+  throw new Error(FILE_READ_FAILED_MESSAGE);
+}
+
+export function decodeUtf8Bytes(bytes: Uint8Array): string {
+  if (typeof TextDecoder !== 'undefined') {
+    return new TextDecoder('utf-8').decode(bytes);
+  }
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes).toString('utf-8');
+  }
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    out += String.fromCharCode(bytes[i]);
+  }
+  return out;
+}
+
+export function buildTimestampedSampleFileName(
+  sampleFileName: string,
+  now: Date = new Date()
+): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = [
+    now.getFullYear(),
+    pad(now.getMonth() + 1),
+    pad(now.getDate()),
+    '_',
+    pad(now.getHours()),
+    pad(now.getMinutes()),
+    pad(now.getSeconds()),
+  ].join('');
+  const dotIdx = sampleFileName.lastIndexOf('.');
+  if (dotIdx > 0) {
+    return `${sampleFileName.slice(0, dotIdx)}_${stamp}${sampleFileName.slice(dotIdx)}`;
+  }
+  return `${sampleFileName}_${stamp}`;
 }
 
 function formatWorksheetCellValue(cell: unknown): string {
@@ -617,7 +854,10 @@ function formatWorksheetCellValue(cell: unknown): string {
   return String(cell);
 }
 
-export function extractFirstNonEmptySheetTableFromWorkbook(workbook: XLSX.WorkBook): string[][] {
+export function extractFirstNonEmptySheetTableFromWorkbook(
+  workbook: XLSXTypes.WorkBook,
+  xlsxUtils: typeof XLSXTypes.utils
+): string[][] {
   if (!workbook || !Array.isArray(workbook.SheetNames)) {
     return [];
   }
@@ -626,7 +866,7 @@ export function extractFirstNonEmptySheetTableFromWorkbook(workbook: XLSX.WorkBo
     const sheet = workbook.Sheets?.[sheetName];
     if (!sheet) continue;
 
-    const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    const rawRows = xlsxUtils.sheet_to_json<unknown[]>(sheet, {
       header: 1,
       defval: '',
       blankrows: false,
@@ -651,13 +891,14 @@ export function extractFirstNonEmptySheetTableFromWorkbook(workbook: XLSX.WorkBo
 }
 
 /**
- * Reads an `.xlsx` or `.xls` workbook buffer using SheetJS, picks the first non-empty sheet,
- * and sends its rows through the exact same `parseProductRowsFromTable` pipeline used by CSV.
+ * Lazily loads SheetJS only when an `.xlsx` or `.xls` workbook is actually parsed,
+ * picks the first non-empty sheet, and sends its rows through the exact same
+ * `parseProductRowsFromTable` pipeline used by CSV.
  * Returns an empty `ProductImportParseResult` on any corrupt/damaged or unrecognizable file.
  */
-export function parseProductsFromExcelBuffer(
+export async function parseProductsFromExcelBuffer(
   buffer: ArrayBuffer | Uint8Array
-): ProductImportParseResult {
+): Promise<ProductImportParseResult> {
   const emptyResult: ProductImportParseResult = {
     rows: [],
     hasValidStructure: false,
@@ -666,10 +907,11 @@ export function parseProductsFromExcelBuffer(
 
   try {
     const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-    if (bytes.byteLength === 0) {
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_IMPORT_FILE_SIZE_BYTES) {
       return emptyResult;
     }
 
+    const XLSX = await import('xlsx');
     const workbook = XLSX.read(bytes, {
       type: 'array',
       cellDates: false,
@@ -677,7 +919,7 @@ export function parseProductsFromExcelBuffer(
       cellText: false,
     });
 
-    const table = extractFirstNonEmptySheetTableFromWorkbook(workbook);
+    const table = extractFirstNonEmptySheetTableFromWorkbook(workbook, XLSX.utils);
     if (table.length === 0) {
       return emptyResult;
     }

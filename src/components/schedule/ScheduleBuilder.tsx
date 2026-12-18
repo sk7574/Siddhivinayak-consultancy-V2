@@ -25,7 +25,7 @@ import {
   saveActiveScheduleDraft,
   touchCatalogItemsLastUsed,
 } from '../../db/storage';
-import {formatSmartDose, type ProductRecord} from '../../utils/productLogic';
+import {formatSmartDose, getDoseBasisMeta, type ProductRecord} from '../../utils/productLogic';
 import {formatScheduleSaveToast, showSuccessToast} from '../../utils/toast';
 import {
   DUPLICATE_PRODUCT_WARNING_MESSAGE,
@@ -69,6 +69,7 @@ import {
 } from '../../utils/scheduleLogic';
 
 interface ScheduleLineRowProps {
+  category: ScheduleCategory;
   item: ScheduleLineItem;
   onDoseChange: (raw: string) => void;
   onReset: () => void;
@@ -76,6 +77,7 @@ interface ScheduleLineRowProps {
 }
 
 const ScheduleLineRow: React.FC<ScheduleLineRowProps> = ({
+  category,
   item,
   onDoseChange,
   onReset,
@@ -84,6 +86,8 @@ const ScheduleLineRow: React.FC<ScheduleLineRowProps> = ({
   const modified = isLineDoseModified(item);
   const valid = isLineDoseValid(item);
   const baseUnitHint = item.formulation === 'Powder' ? 'GM' : 'ML';
+  const displayDose = getLineDisplayDose(item);
+  const basisMeta = getDoseBasisMeta(category);
 
   return (
     <li className="py-3 first:pt-1 last:pb-1">
@@ -92,13 +96,18 @@ const ScheduleLineRow: React.FC<ScheduleLineRowProps> = ({
           {item.name}
         </span>
         <span className="shrink-0 whitespace-nowrap text-sm sm:text-base font-bold tabular-nums text-[#5C0A1E]">
-          {getLineDisplayDose(item) || (item.doseRaw.trim() === '' ? '—' : `0 ${baseUnitHint}`)}
+          {displayDose || (item.doseRaw.trim() === '' ? '—' : `0 ${baseUnitHint}`)}
+          {displayDose && basisMeta && (
+            <span className="ml-1 text-xs font-normal text-[#2B2118]/65">
+              {basisMeta.shortSlashSuffix}
+            </span>
+          )}
         </span>
       </div>
 
       <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 text-xs text-[#2B2118]/75">
+          <label className="inline-flex flex-wrap items-center gap-1.5 text-xs text-[#2B2118]/75">
             <span>Dose ({baseUnitHint}):</span>
             <input
               type="number"
@@ -110,6 +119,11 @@ const ScheduleLineRow: React.FC<ScheduleLineRowProps> = ({
               aria-label={`Temporary dose for ${item.name}`}
               className="w-24 rounded-lg border border-[#E8D5A3] bg-[#FFF8EC] px-2.5 py-1.5 text-xs sm:text-sm font-semibold tabular-nums text-[#2B2118] focus:border-[#5C0A1E] focus:outline-none"
             />
+            {basisMeta && (
+              <span className="text-[11px] font-normal text-[#2B2118]/65">
+                {basisMeta.perBasisPhrase}
+              </span>
+            )}
           </label>
 
           {modified && (
@@ -643,11 +657,7 @@ export const ScheduleBuilder: React.FC = () => {
                       ? 'Basal Dose Products'
                       : 'Drip Products';
 
-                  const sectionUnitHint = isSpray
-                    ? 'For 200 Litre Water'
-                    : isBasal
-                      ? 'Basal Schedule'
-                      : 'Per Acre';
+                  const sectionUnitHint = getDoseBasisMeta(draft.category)?.doseBasisLabel ?? '';
 
                   const pickerTriggerLabel = isSpray
                     ? 'Select Spray product to add...'
@@ -815,7 +825,10 @@ export const ScheduleBuilder: React.FC = () => {
                               {sectionTitle}
                             </h4>
                           </div>
-                          <span className="text-xs font-semibold text-[#2B2118]/75 whitespace-nowrap">
+                          <span
+                            data-testid="schedule-section-dose-basis"
+                            className="text-xs font-normal text-[#2B2118]/70 whitespace-nowrap"
+                          >
                             {sectionUnitHint}
                           </span>
                         </div>
@@ -839,6 +852,7 @@ export const ScheduleBuilder: React.FC = () => {
                             {dateItems.map((item) => (
                               <ScheduleLineRow
                                 key={item.lineId}
+                                category={draft.category!}
                                 item={item}
                                 onDoseChange={(raw) =>
                                   handleDoseChange(

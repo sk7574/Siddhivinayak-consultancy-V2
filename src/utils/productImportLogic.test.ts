@@ -3,18 +3,29 @@ import test from 'node:test';
 import * as XLSX from 'xlsx';
 import type {ProductRecord} from './productLogic.ts';
 import {
+  FILE_TOO_LARGE_MESSAGE,
+  MAX_IMPORT_FILE_SIZE_BYTES,
+  MAX_IMPORT_PRODUCT_ROWS,
   PRODUCT_IMPORT_BOXES,
+  TOO_MANY_PRODUCTS_MESSAGE,
   annotateImportPreviewRows,
   buildProductImportPlan,
+  buildTimestampedSampleFileName,
   convertImportDoseAndUnit,
+  decodeUtf8Bytes,
+  detectImportFileKind,
+  extractCleanImportFileName,
   filterCatalogRecordsForImportCategory,
   formatImportResultMessage,
+  getProductImportAcceptValue,
   isExcelFileName,
+  isExcelMagicBytes,
   normalizeImportProductNameKey,
   normalizeImportUnit,
   parseProductsFromCsv,
   parseProductsFromExcelBuffer,
   parseSpreadsheetRowsFromCsv,
+  readFileAsBytesWithFallback,
   splitDoseAndUnit,
 } from './productImportLogic.ts';
 
@@ -267,93 +278,231 @@ test('buildProductImportPlan handles skip and update modes with category tagging
   assert.equal(basalPlan.recordsToAdd[0].doseValue, 50);
 });
 
-test('isExcelFileName detects .xlsx and .xls case-insensitively', () => {
-  assert.equal(isExcelFileName('spray-products.xlsx'), true);
-  assert.equal(isExcelFileName('PRODUCTS.XLS'), true);
-  assert.equal(isExcelFileName('sample.csv'), false);
+test('isExcelFileName recognizes .xlsx and .xls case-insensitively', () => {
+  assert.equal(isExcelFileName('spray-list.xlsx'), true);
+  assert.equal(isExcelFileName('DRIP_LIST.XLS'), true);
+  assert.equal(isExcelFileName('  products.Xlsx  '), true);
+  assert.equal(isExcelFileName('spray-sample.csv'), false);
+  assert.equal(isExcelFileName('notes.txt'), false);
 });
 
-test('parseProductsFromExcelBuffer parses .xlsx with empty first sheet, numeric and text doses, header aliases, and extra empty rows/cols', () => {
+test('parseProductsFromExcelBuffer reads first non-empty sheet and shares CSV smart rules for .xlsx', async () => {
   const wb = XLSX.utils.book_new();
-  const emptySheet = XLSX.utils.aoa_to_sheet([['', ''], ['', '']]);
+  const emptySheet = XLSX.utils.aoa_to_sheet([]);
   const dataSheet = XLSX.utils.aoa_to_sheet([
-    ['', 'Naam', 'Matra', 'Unit', '', 'Remarks'],
-    ['', 'Score Fungicide', 100, 'ML', '', 'Fungicide'],
-    ['', 'Amistar Top', '500 ml', '', '', 'Combined cell'],
-    ['', 'Urea Soluble', '', 'kilo', '', 'Empty dose allowed'],
-    ['', '', 250, 'gm', '', 'Missing name skipped'],
-    ['', 'Humic Acid', 1.5, 'Litre', '', 'Numeric decimal dose'],
-    ['', '', '', '', '', ''],
+    ['', '', '', ''],
+    ['', 'Product', 'Qty', 'Unit', ''],
+    ['', 'Score Fungicide', 100, 'ML', ''],
+    ['', 'Neem Oil', '500 ml', '', ''],
+    ['', 'Humic Gold', 1.5, 'Litre', ''],
+    ['', 'Plain Zinc', '', 'gm', ''],
+    ['', '', 250, 'ml', ''],
+    ['', '', '', '', ''],
   ]);
+  const thirdSheet = XLSX.utils.aoa_to_sheet([
+    ['Name', 'Dose', 'Unit'],
+    ['Ignored Sheet Product', 50, 'gm'],
+  ]);
+  XLSX.utils.book_append_sheet(wb, emptySheet, 'EmptyFirst');
+  XLSX.utils.book_append_sheet(wb, dataSheet, 'ActualData');
+  XLSX.utils.book_append_sheet(wb, thirdSheet, 'Third');
 
-  XLSX.utils.book_append_sheet(wb, emptySheet, 'BlankSheet');
-  XLSX.utils.book_append_sheet(wb, dataSheet, 'Products');
-
-  const xlsxBytes = XLSX.write(wb, {type: 'buffer', bookType: 'xlsx'}) as Buffer;
-  const parsed = parseProductsFromExcelBuffer(xlsxBytes);
+  const xlsxBytes = XLSX.write(wb, {type: 'buffer', bookType: 'xlsx'}) as Uint8Array;
+  const parsed = await parseProductsFromExcelBuffer(xlsxBytes);
 
   assert.equal(parsed.hasValidStructure, true);
-  assert.deepEqual(parsed.recognizedColumns, {
-    nameHeader: 'Naam',
-    doseHeader: 'Matra',
-    unitHeader: 'Unit',
-  });
+  assert.equal(parsed.rows.length, 4);
   assert.deepEqual(
-    parsed.rows.map(({name, dose, unit}) => ({name, dose, unit})),
+    parsed.rows.map((r) => ({name: r.name, dose: r.dose, unit: r.unit})),
     [
       {name: 'Score Fungicide', dose: '100', unit: 'ml'},
-      {name: 'Amistar Top', dose: '500', unit: 'ml'},
-      {name: 'Urea Soluble', dose: '', unit: 'kg'},
-      {name: 'Humic Acid', dose: '1.5', unit: 'ltr'},
+      {name: 'Neem Oil', dose: '500', unit: 'ml'},
+      {name: 'Humic Gold', dose: '1.5', unit: 'ltr'},
+      {name: 'Plain Zinc', dose: '', unit: 'gm'},
     ]
   );
 });
 
-test('parseProductsFromExcelBuffer supports legacy .xls format and feeds exact same import plan', () => {
+test('parseProductsFromExcelBuffer supports legacy .xls workbooks and feeds shared save plan cleanly', async () => {
   const wb = XLSX.utils.book_new();
   const sheet = XLSX.utils.aoa_to_sheet([
-    ['Product Name', 'Qty', 'Unit'],
-    ['DAP 18:46:00', 50, 'gram'],
-    ['Neem Cake', '2 kg', ''],
+    ['Naam', 'Matra', 'Unit'],
+    ['00:52:34 NPK', 2.5, 'kilo'],
+    ['Boron Drip', '250 gram', ''],
   ]);
-  XLSX.utils.book_append_sheet(wb, sheet, 'Sheet1');
+  XLSX.utils.book_append_sheet(wb, sheet, 'Drip');
 
-  const xlsBytes = XLSX.write(wb, {type: 'buffer', bookType: 'xls'}) as Buffer;
-  const parsed = parseProductsFromExcelBuffer(xlsBytes);
+  const xlsBytes = XLSX.write(wb, {type: 'buffer', bookType: 'xls'}) as Uint8Array;
+  const parsed = await parseProductsFromExcelBuffer(xlsBytes);
 
   assert.equal(parsed.hasValidStructure, true);
-  assert.deepEqual(
-    parsed.rows.map(({name, dose, unit}) => ({name, dose, unit})),
-    [
-      {name: 'DAP 18:46:00', dose: '50', unit: 'gm'},
-      {name: 'Neem Cake', dose: '2', unit: 'kg'},
-    ]
-  );
+  assert.equal(parsed.rows.length, 2);
 
-  const plan = buildProductImportPlan(parsed.rows, [], 'basal', 'skip');
-  assert.equal(plan.storeKind, 'basal');
+  const plan = buildProductImportPlan(parsed.rows, [], 'drip', 'skip');
+  assert.equal(plan.storeKind, 'products');
   assert.equal(plan.addedCount, 2);
-  assert.equal(plan.recordsToAdd[1].doseValue, 2000);
+  assert.equal(plan.recordsToAdd[0].category, 'Drip');
+  assert.equal(plan.recordsToAdd[0].doseValue, 2500);
+  assert.equal(plan.recordsToAdd[0].formulation, 'Powder');
+  assert.equal(plan.recordsToAdd[1].doseValue, 250);
+  assert.equal(plan.recordsToAdd[1].formulation, 'Powder');
 });
 
-test('parseProductsFromExcelBuffer returns empty result safely on empty, invalid, or corrupt binary files', () => {
-  // Empty buffer
-  assert.equal(parseProductsFromExcelBuffer(new Uint8Array([])).rows.length, 0);
+test('parseProductsFromExcelBuffer handles empty, corrupt, or headerless workbooks without throwing', async () => {
+  assert.deepEqual((await parseProductsFromExcelBuffer(new Uint8Array(0))).rows, []);
+  assert.deepEqual(
+    (await parseProductsFromExcelBuffer(new Uint8Array([0x50, 0x4b, 0xff, 0x00, 0xde, 0xad]))).rows,
+    []
+  );
 
-  // Corrupt binary bytes (fake damaged zip header)
-  const corruptZip = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00, 0x12, 0x99]);
-  assert.equal(parseProductsFromExcelBuffer(corruptZip).rows.length, 0);
+  const badHeaderWb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    badHeaderWb,
+    XLSX.utils.aoa_to_sheet([
+      ['RandomCol1', 'RandomCol2'],
+      ['Foo', 'Bar'],
+    ]),
+    'Sheet1'
+  );
+  const badBytes = XLSX.write(badHeaderWb, {type: 'buffer', bookType: 'xlsx'}) as Uint8Array;
+  const badResult = await parseProductsFromExcelBuffer(badBytes);
+  assert.equal(badResult.hasValidStructure, false);
+  assert.deepEqual(badResult.rows, []);
+});
 
-  // Valid workbook with no recognized product headers
+test('import limits enforce 5 MB file cap and stop cleanly when product rows exceed 5000', async () => {
+  assert.equal(MAX_IMPORT_FILE_SIZE_BYTES, 5 * 1024 * 1024);
+  assert.equal(MAX_IMPORT_PRODUCT_ROWS, 5000);
+  assert.equal(
+    FILE_TOO_LARGE_MESSAGE,
+    'File is too large. Please use a file smaller than 5 MB.'
+  );
+  assert.equal(TOO_MANY_PRODUCTS_MESSAGE, 'Too many products in this file (max 5000).');
+
+  // Exactly 5000 CSV product rows -> allowed
+  const rows5000 = ['Name,Dose,Unit'];
+  for (let i = 1; i <= 5000; i += 1) {
+    rows5000.push(`Product ${i},100,ml`);
+  }
+  const ok5000 = parseProductsFromCsv(rows5000.join('\n'));
+  assert.equal(ok5000.exceededMaxRows, false);
+  assert.equal(ok5000.rows.length, 5000);
+
+  // 5001 CSV product rows -> stops cleanly with exceededMaxRows
+  rows5000.push('Product 5001,100,ml');
+  const overCsv = parseProductsFromCsv(rows5000.join('\n'));
+  assert.equal(overCsv.exceededMaxRows, true);
+  assert.deepEqual(overCsv.rows, []);
+
+  // 5001 Excel product rows -> stops cleanly with exceededMaxRows
+  const aoa: (string | number)[][] = [['Name', 'Dose', 'Unit']];
+  for (let i = 1; i <= 5001; i += 1) {
+    aoa.push([`Excel Product ${i}`, 50, 'gm']);
+  }
+  const overWb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(overWb, XLSX.utils.aoa_to_sheet(aoa), 'Sheet1');
+  const overBytes = XLSX.write(overWb, {type: 'buffer', bookType: 'xlsx'}) as Uint8Array;
+  const overExcel = await parseProductsFromExcelBuffer(overBytes);
+  assert.equal(overExcel.exceededMaxRows, true);
+  assert.deepEqual(overExcel.rows, []);
+});
+
+test('getProductImportAcceptValue includes CSV/XLS/XLSX MIME types for browser and Android APK', () => {
+  const browserAccept = getProductImportAcceptValue(false);
+  for (const token of [
+    '.csv',
+    '.xlsx',
+    '.xls',
+    'text/csv',
+    'text/comma-separated-values',
+    'application/csv',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ]) {
+    assert.equal(browserAccept.includes(token), true, `Browser accept missing ${token}`);
+  }
+
+  const androidAccept = getProductImportAcceptValue(true);
+  assert.equal(androidAccept.includes('text/plain'), true);
+  assert.equal(androidAccept.includes('application/octet-stream'), true);
+  assert.equal(androidAccept.includes('text/comma-separated-values'), true);
+});
+
+test('extractCleanImportFileName and detectImportFileKind handle Android content:// URI names, MIME quirks, and Excel magic bytes', async () => {
+  assert.equal(
+    extractCleanImportFileName('primary:Download/my%20spray%20list.xlsx?download=1'),
+    'my spray list.xlsx'
+  );
+  assert.equal(extractCleanImportFileName('msf:100042'), '100042');
+  assert.equal(extractCleanImportFileName('   ', 'fallback.csv'), 'fallback.csv');
+
+  // Build real XLSX and XLS byte arrays to test magic-byte detection even when filename & MIME are stripped
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(
     wb,
     XLSX.utils.aoa_to_sheet([
-      ['Email', 'Phone'],
-      ['test@example.com', '9876543210'],
+      ['Name', 'Dose', 'Unit'],
+      ['Score', '100', 'ml'],
     ]),
-    'Contacts'
+    'Sheet1'
   );
-  const wrongColsXlsx = XLSX.write(wb, {type: 'buffer', bookType: 'xlsx'}) as Buffer;
-  assert.equal(parseProductsFromExcelBuffer(wrongColsXlsx).rows.length, 0);
+  const xlsxBytes = new Uint8Array(XLSX.write(wb, {type: 'buffer', bookType: 'xlsx'}));
+  const xlsBytes = new Uint8Array(XLSX.write(wb, {type: 'buffer', bookType: 'xls'}));
+  const csvBytes = new TextEncoder().encode('Name,Dose,Unit\nScore,100,ml\n');
+
+  assert.equal(isExcelMagicBytes(xlsxBytes), true);
+  assert.equal(isExcelMagicBytes(xlsBytes), true);
+  assert.equal(isExcelMagicBytes(csvBytes), false);
+
+  // Extensionless Android content URI file ("100042") with empty MIME -> detected via magic bytes!
+  assert.equal(detectImportFileKind('100042', '', xlsxBytes), 'excel');
+  assert.equal(detectImportFileKind('100042', '', xlsBytes), 'excel');
+  assert.equal(detectImportFileKind('100042', '', csvBytes), 'csv');
+
+  // `.csv` tagged by Windows/Android as application/vnd.ms-excel must stay CSV when bytes are text!
+  assert.equal(
+    detectImportFileKind('spray-sample.csv', 'application/vnd.ms-excel', csvBytes),
+    'csv'
+  );
+  // Extensionless with Excel MIME
+  assert.equal(
+    detectImportFileKind(
+      'document',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    ),
+    'excel'
+  );
 });
+
+test('readFileAsBytesWithFallback decodes bytes cleanly and handles arrayBuffer error fallback', async () => {
+  const sampleBytes = new TextEncoder().encode('Name,Dose,Unit\nNeem Oil,500,ml\n');
+  const fakeFile = {
+    name: 'products.csv',
+    size: sampleBytes.byteLength,
+    arrayBuffer: async () => sampleBytes.buffer,
+  } as unknown as File;
+
+  const read = await readFileAsBytesWithFallback(fakeFile);
+  assert.equal(decodeUtf8Bytes(read), 'Name,Dose,Unit\nNeem Oil,500,ml\n');
+
+  const failingFile = {
+    name: 'broken.csv',
+    size: 12,
+    arrayBuffer: async () => {
+      throw new Error('NotReadableError');
+    },
+  } as unknown as File;
+  await assert.rejects(
+    () => readFileAsBytesWithFallback(failingFile),
+    /Could not read the selected file/
+  );
+});
+
+test('buildTimestampedSampleFileName generates collision-free filenames preserving .csv extension', () => {
+  const dt = new Date(2026, 11, 18, 9, 5, 7);
+  assert.equal(
+    buildTimestampedSampleFileName('spray-sample.csv', dt),
+    'spray-sample_20261218_090507.csv'
+  );
+});
+

@@ -128,7 +128,13 @@ export const AppShell: React.FC<AppShellProps> = ({
               <span>Offline Mode — All features and IndexedDB storage are active without internet.</span>
             </div>
           )}
-          {activeTab === 'home' && <HomeTab username={username} onNavigate={handleTabSelect} />}
+          {activeTab === 'home' && (
+            <HomeTab
+              username={username}
+              onNavigate={handleTabSelect}
+              onProductImportCompleted={handleProductImportCompleted}
+            />
+          )}
           {activeTab === 'products' && (
             <ProductsTab
               importLanding={productsImportLanding}
@@ -142,7 +148,6 @@ export const AppShell: React.FC<AppShellProps> = ({
               username={username}
               onLogout={onLogout}
               onAccountSynced={onAccountSynced}
-              onProductImportCompleted={handleProductImportCompleted}
             />
           )}
         </main>

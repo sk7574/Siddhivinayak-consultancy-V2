@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DOSE_BASIS_BY_CATEGORY,
   DOSE_VALUE_ERROR_MESSAGE,
   applyRecordUpdate,
   buildDuplicateProductNameMessage,
   filterAndSortCatalog,
   findDuplicateCatalogItemByName,
   formatSmartDose,
+  getDoseBasisMeta,
   partitionProductsByCategory,
   removeRecordById,
   validateProductInput,
@@ -401,5 +403,33 @@ test('findDuplicateCatalogItemByName enforces case/whitespace-insensitive catego
   ];
   assert.equal(findDuplicateCatalogItemByName(basal, 'test zinc')?.id, 'b1');
   assert.equal(findDuplicateCatalogItemByName(basal, 'test zinc', {excludeId: 'b1'}), null);
+});
+
+test('DOSE_BASIS_BY_CATEGORY and getDoseBasisMeta provide consistent labels across Spray, Drip, and Basal Dose', () => {
+  assert.equal(DOSE_BASIS_BY_CATEGORY.spray.doseBasisLabel, 'Dose per 200 L water');
+  assert.equal(DOSE_BASIS_BY_CATEGORY.spray.shortSlashSuffix, '/ 200 L');
+  assert.equal(
+    DOSE_BASIS_BY_CATEGORY.spray.importBoxHelperText,
+    'Dose in file should be per 200 L water'
+  );
+  assert.equal(DOSE_BASIS_BY_CATEGORY.spray.formFieldLabel, 'Dose (per 200 L water)');
+
+  assert.equal(DOSE_BASIS_BY_CATEGORY.drip.doseBasisLabel, 'Dose per acre');
+  assert.equal(DOSE_BASIS_BY_CATEGORY.drip.shortSlashSuffix, '/ acre');
+  assert.equal(DOSE_BASIS_BY_CATEGORY.drip.importBoxHelperText, 'Dose in file should be per acre');
+  assert.equal(DOSE_BASIS_BY_CATEGORY.drip.formFieldLabel, 'Dose (per acre)');
+
+  assert.equal(DOSE_BASIS_BY_CATEGORY.basal.doseBasisLabel, 'Dose per plant');
+  assert.equal(DOSE_BASIS_BY_CATEGORY.basal.shortSlashSuffix, '/ plant');
+  assert.equal(
+    DOSE_BASIS_BY_CATEGORY.basal.importBoxHelperText,
+    'Dose in file should be per plant'
+  );
+  assert.equal(DOSE_BASIS_BY_CATEGORY.basal.formFieldLabel, 'Dose (per plant)');
+
+  assert.equal(getDoseBasisMeta('Spray'), DOSE_BASIS_BY_CATEGORY.spray);
+  assert.equal(getDoseBasisMeta('drip'), DOSE_BASIS_BY_CATEGORY.drip);
+  assert.equal(getDoseBasisMeta('Basal Dose'), DOSE_BASIS_BY_CATEGORY.basal);
+  assert.equal(getDoseBasisMeta(null), null);
 });
 

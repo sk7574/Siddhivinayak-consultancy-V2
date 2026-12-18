@@ -602,6 +602,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
 
               <CatalogFormFields
                 idPrefix="basal"
+                basisCategory="basal"
                 nameLabel="Basal Dose Name"
                 namePlaceholder="e.g. Neem Cake / Single Super Phosphate"
                 infoPlaceholder="Optional basal application notes"
@@ -767,6 +768,7 @@ export const ProductsTab: React.FC<ProductsTabProps> = ({
                 idPrefix={editing.kind === 'products' ? 'edit-product' : 'edit-basal'}
                 showCategory={editing.kind === 'products'}
                 category={editCategory}
+                basisCategory={editing.kind === 'basal' ? 'basal' : null}
                 onCategoryChange={(cat) => {
                   setEditCategory(cat);
                   if (editError === 'Pehle Spray ya Drip select karo') {

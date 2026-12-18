@@ -441,6 +441,68 @@ export async function deleteBasalDose(id: string): Promise<void> {
   emitDataUpdated();
 }
 
+export async function commitImportedCatalogItems(params: {
+  storeKind: 'products' | 'basal';
+  recordsToAdd: ReadonlyArray<{
+    name: string;
+    doseValue: number;
+    formulation: FormulationType;
+    information: string;
+    category?: ProductCategory;
+  }>;
+  recordsToUpdate: ReadonlyArray<{
+    existing: ProductRecord;
+    doseValue: number;
+    formulation: FormulationType;
+  }>;
+}): Promise<void> {
+  if (params.recordsToAdd.length === 0 && params.recordsToUpdate.length === 0) {
+    return;
+  }
+
+  const storeName = params.storeKind === 'basal' ? STORE_BASAL_DOSES : STORE_PRODUCTS;
+  const idPrefix = params.storeKind === 'basal' ? 'basal' : 'prod';
+  const db = await openDB();
+  const baseNow = Date.now();
+  const totalAdds = params.recordsToAdd.length;
+
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    const store = tx.objectStore(storeName);
+
+    params.recordsToAdd.forEach((item, index) => {
+      // Preserve CSV row order under default recent_added (descending createdAt) sort
+      const createdAt = baseNow + (totalAdds - index);
+      const record: ProductRecord = {
+        id: generateRecordId(idPrefix),
+        name: item.name,
+        doseValue: item.doseValue,
+        formulation: item.formulation,
+        information: item.information,
+        ...(params.storeKind === 'products' && item.category ? {category: item.category} : {}),
+        createdAt,
+        updatedAt: createdAt,
+      };
+      store.put(record);
+    });
+
+    for (const item of params.recordsToUpdate) {
+      const updated: ProductRecord = {
+        ...item.existing,
+        doseValue: item.doseValue,
+        formulation: item.formulation,
+        updatedAt: baseNow,
+      };
+      store.put(updated);
+    }
+
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to import products into IndexedDB'));
+  });
+
+  emitDataUpdated();
+}
+
 let lastUsageTimestamp = 0;
 
 export function nextUsageTimestamp(): number {

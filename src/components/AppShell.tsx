@@ -3,9 +3,10 @@ import {CalendarPlus, History, Home, Package, Settings, WifiOff} from 'lucide-re
 import {useBackNavigationLayer} from '../hooks/useBackNavigationLayer';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
 import {MAIN_TABS, type MainTab} from '../types/navigation';
+import type {ProductImportCategory} from '../utils/productImportLogic';
 import {HistoryTab} from './tabs/HistoryTab';
 import {HomeTab} from './tabs/HomeTab';
-import {ProductsTab} from './tabs/ProductsTab';
+import {ProductsTab, type ProductsImportLandingState} from './tabs/ProductsTab';
 import {ScheduleTab} from './tabs/ScheduleTab';
 import {SettingsTab} from './tabs/SettingsTab';
 
@@ -37,9 +38,30 @@ export const AppShell: React.FC<AppShellProps> = ({
   onAccountSynced,
 }) => {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
+  const [productsImportLanding, setProductsImportLanding] =
+    useState<ProductsImportLandingState | null>(null);
   const isOnline = useOnlineStatus();
 
-  useBackNavigationLayer(activeTab !== 'home', () => setActiveTab('home'));
+  const handleTabSelect = (tab: MainTab) => {
+    if (tab !== 'products') {
+      setProductsImportLanding(null);
+    }
+    setActiveTab(tab);
+  };
+
+  useBackNavigationLayer(activeTab !== 'home', () => handleTabSelect('home'));
+
+  const handleProductImportCompleted = (result: {
+    category: ProductImportCategory;
+    message: string;
+  }) => {
+    setProductsImportLanding({
+      category: result.category,
+      message: result.message,
+      token: Date.now(),
+    });
+    setActiveTab('products');
+  };
 
   return (
     <div className="min-h-dvh w-full bg-[#FFF8EC] text-[#2B2118] md:flex">
@@ -62,7 +84,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => handleTabSelect(tab.id)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`flex min-h-[46px] w-full items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap ${
                   isActive
@@ -106,8 +128,13 @@ export const AppShell: React.FC<AppShellProps> = ({
               <span>Offline Mode — All features and IndexedDB storage are active without internet.</span>
             </div>
           )}
-          {activeTab === 'home' && <HomeTab username={username} onNavigate={setActiveTab} />}
-          {activeTab === 'products' && <ProductsTab />}
+          {activeTab === 'home' && <HomeTab username={username} onNavigate={handleTabSelect} />}
+          {activeTab === 'products' && (
+            <ProductsTab
+              importLanding={productsImportLanding}
+              onDismissImportLanding={() => setProductsImportLanding(null)}
+            />
+          )}
           {activeTab === 'schedule' && <ScheduleTab />}
           {activeTab === 'history' && <HistoryTab />}
           {activeTab === 'settings' && (
@@ -115,6 +142,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               username={username}
               onLogout={onLogout}
               onAccountSynced={onAccountSynced}
+              onProductImportCompleted={handleProductImportCompleted}
             />
           )}
         </main>
@@ -133,7 +161,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
+                onClick={() => handleTabSelect(tab.id)}
                 aria-current={isActive ? 'page' : undefined}
                 className={`relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 px-1 transition-colors ${
                   isActive

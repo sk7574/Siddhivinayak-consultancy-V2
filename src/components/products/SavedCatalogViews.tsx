@@ -131,7 +131,7 @@ export const SavedProductsView: React.FC<SavedProductsViewProps> = ({
           {/* Spray Products Section */}
           <div
             data-testid="spray-products-section"
-            className="rounded-2xl border border-[#E8D5A3] bg-[#FFF8EC]/40 p-4"
+            className="scroll-mt-20 rounded-2xl border border-[#E8D5A3] bg-[#FFF8EC]/40 p-4"
           >
             <div className="flex items-center justify-between gap-2 border-b border-[#E8D5A3]/80 pb-2.5">
               <div className="flex items-center gap-2 min-w-0">
@@ -176,7 +176,7 @@ export const SavedProductsView: React.FC<SavedProductsViewProps> = ({
           {/* Drip Products Section */}
           <div
             data-testid="drip-products-section"
-            className="rounded-2xl border border-[#E8D5A3] bg-[#FFF8EC]/40 p-4"
+            className="scroll-mt-20 rounded-2xl border border-[#E8D5A3] bg-[#FFF8EC]/40 p-4"
           >
             <div className="flex items-center justify-between gap-2 border-b border-[#E8D5A3]/80 pb-2.5">
               <div className="flex items-center gap-2 min-w-0">
@@ -252,7 +252,7 @@ export const SavedBasalView: React.FC<SavedBasalViewProps> = ({
   return (
     <section
       aria-labelledby="saved-basal-heading"
-      className="min-w-0 rounded-2xl border border-[#E8D5A3] bg-[#FFFFFF] p-5 sm:p-6 shadow-sm"
+      className="scroll-mt-20 min-w-0 rounded-2xl border border-[#E8D5A3] bg-[#FFFFFF] p-5 sm:p-6 shadow-sm"
     >
       <div className="flex items-center justify-between gap-3 border-b border-[#E8D5A3]/70 pb-4">
         <div className="flex items-center gap-3 min-w-0">

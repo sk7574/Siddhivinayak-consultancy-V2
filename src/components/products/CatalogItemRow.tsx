@@ -17,6 +17,8 @@ export const CatalogItemRow: React.FC<CatalogItemRowProps> = ({
   onEdit,
   onDelete,
 }) => {
+  const doseDisplay = formatSmartDose(item.doseValue, item.formulation);
+
   return (
     <li data-testid={`${prefix}-list-item`} className="py-3.5 first:pt-2 last:pb-1">
       <div className="flex items-baseline justify-between gap-3">
@@ -30,7 +32,7 @@ export const CatalogItemRow: React.FC<CatalogItemRowProps> = ({
           data-testid={`${prefix}-item-dose`}
           className={`shrink-0 whitespace-nowrap text-base font-bold tabular-nums ${doseTextColor}`}
         >
-          {formatSmartDose(item.doseValue, item.formulation)}
+          {doseDisplay || '—'}
         </span>
       </div>
       <p className="mt-1 text-xs text-[#2B2118]/70">

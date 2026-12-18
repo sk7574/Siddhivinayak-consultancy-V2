@@ -1,5 +1,5 @@
-import React, {useEffect, useState} from 'react';
-import {AlertCircle, Package, Plus, Sprout, X} from 'lucide-react';
+import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
+import {AlertCircle, CheckCircle2, Package, Plus, Sprout, X} from 'lucide-react';
 import {useBackNavigationLayer} from '../../hooks/useBackNavigationLayer';
 import {
   DATA_UPDATED_EVENT,
@@ -12,6 +12,7 @@ import {
   updateBasalDose,
   updateProduct,
 } from '../../db/storage';
+import type {ProductImportCategory} from '../../utils/productImportLogic';
 import {
   DOSE_VALUE_ERROR_MESSAGE,
   applyRecordUpdate,
@@ -39,6 +40,17 @@ import {SavedBasalView, SavedProductsView} from '../products/SavedCatalogViews';
 type FormSection = 'products' | 'basal';
 type SavedListSubTab = 'products' | 'basal';
 
+export interface ProductsImportLandingState {
+  category: ProductImportCategory;
+  message: string;
+  token: number;
+}
+
+interface ProductsTabProps {
+  importLanding?: ProductsImportLandingState | null;
+  onDismissImportLanding?: () => void;
+}
+
 interface EditingState {
   kind: FormSection;
   item: ProductRecord;
@@ -49,9 +61,17 @@ interface DeletingState {
   item: ProductRecord;
 }
 
-export const ProductsTab: React.FC = () => {
-  const [formSection, setFormSection] = useState<FormSection>('products');
-  const [savedSubTab, setSavedSubTab] = useState<SavedListSubTab>('products');
+export const ProductsTab: React.FC<ProductsTabProps> = ({
+  importLanding = null,
+  onDismissImportLanding,
+}) => {
+  const savedCatalogContainerRef = useRef<HTMLDivElement | null>(null);
+  const [formSection, setFormSection] = useState<FormSection>(
+    importLanding?.category === 'basal' ? 'basal' : 'products'
+  );
+  const [savedSubTab, setSavedSubTab] = useState<SavedListSubTab>(
+    importLanding?.category === 'basal' ? 'basal' : 'products'
+  );
 
   // Shared catalogs
   const [products, setProducts] = useState<ProductRecord[]>([]);
@@ -141,6 +161,26 @@ export const ProductsTab: React.FC = () => {
       window.removeEventListener(DATA_UPDATED_EVENT, loadCatalogs);
     };
   }, []);
+
+  useLayoutEffect(() => {
+    if (!importLanding) return;
+    const targetSubTab: SavedListSubTab = importLanding.category === 'basal' ? 'basal' : 'products';
+    setSavedSubTab(targetSubTab);
+    setFormSection(targetSubTab);
+
+    if (loading) return;
+    const container = savedCatalogContainerRef.current;
+    if (!container) return;
+    const selector =
+      importLanding.category === 'drip'
+        ? '[data-testid="drip-products-section"]'
+        : '[data-testid="products-import-result-banner"]';
+    const targetEl = container.querySelector<HTMLElement>(selector) ?? container;
+    const headerEl = document.querySelector<HTMLElement>('[data-testid="app-header"]');
+    const headerHeight = headerEl ? headerEl.getBoundingClientRect().height : 56;
+    const targetTop = targetEl.getBoundingClientRect().top + window.scrollY - headerHeight - 12;
+    window.scrollTo({top: Math.max(0, targetTop), behavior: 'auto'});
+  }, [importLanding, loading]);
 
   const handleAddProduct = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -594,74 +634,100 @@ export const ProductsTab: React.FC = () => {
           </section>
         )}
 
-        {/* Saved List Sub-Tabs Below the Form */}
-        <div className="rounded-2xl border border-[#E8D5A3] bg-[#FFFFFF] p-2 shadow-sm">
-          <div role="tablist" aria-label="Saved catalog lists" className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              role="tab"
-              data-testid="saved-products-subtab"
-              aria-selected={savedSubTab === 'products'}
-              onClick={() => setSavedSubTab('products')}
-              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
-                savedSubTab === 'products'
-                  ? 'bg-[#5C0A1E] text-[#FFF8EC]'
-                  : 'bg-[#FFF8EC] text-[#2B2118] hover:bg-[#E8D5A3]/40'
-              }`}
+        {/* Post-import Result Message & Saved Catalogs */}
+        <div ref={savedCatalogContainerRef} className="space-y-3">
+          {importLanding && (
+            <div
+              role="status"
+              data-testid="products-import-result-banner"
+              className="scroll-mt-20 flex items-start justify-between gap-2.5 rounded-2xl border border-[#0B3D2E]/30 bg-[#0B3D2E]/10 px-4 py-3 text-sm font-semibold text-[#0B3D2E]"
             >
-              <Package className="h-4 w-4 shrink-0" />
-              <span>Saved Products ({products.length})</span>
-            </button>
-            <button
-              type="button"
-              role="tab"
-              data-testid="saved-basal-subtab"
-              aria-selected={savedSubTab === 'basal'}
-              onClick={() => setSavedSubTab('basal')}
-              className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
-                savedSubTab === 'basal'
-                  ? 'bg-[#0B3D2E] text-[#FFF8EC]'
-                  : 'bg-[#FFF8EC] text-[#2B2118] hover:bg-[#E8D5A3]/40'
-              }`}
-            >
-              <Sprout className="h-4 w-4 shrink-0" />
-              <span>Saved Basal Dose ({basalDoses.length})</span>
-            </button>
-          </div>
-        </div>
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{importLanding.message}</span>
+              </div>
+              {onDismissImportLanding && (
+                <button
+                  type="button"
+                  onClick={onDismissImportLanding}
+                  aria-label="Dismiss import notice"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#0B3D2E]/70 hover:bg-[#0B3D2E]/15"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          )}
 
-        {/* Active Saved List View Only */}
-        {savedSubTab === 'products' ? (
-          <SavedProductsView
-            items={products}
-            loading={loading}
-            loadError={loadError}
-            searchQuery={productSearch}
-            onSearchChange={setProductSearch}
-            sortBy={productSort}
-            onSortChange={setProductSort}
-            onEdit={(item) => openEditModal('products', item)}
-            onDelete={(item) => {
-              setDeleteError(null);
-              setDeleting({kind: 'products', item});
-            }}
-          />
-        ) : (
-          <SavedBasalView
-            items={basalDoses}
-            loading={loading}
-            loadError={loadError}
-            searchQuery={basalSearch}
-            onSearchChange={setBasalSearch}
-            sortBy={basalSort}
-            onSortChange={setBasalSort}
-            onEdit={(item) => openEditModal('basal', item)}
-            onDelete={(item) => {
-              setDeleteError(null);
-              setDeleting({kind: 'basal', item});
-            }}
-          />
-        )}
+          {/* Saved List Sub-Tabs Below the Form */}
+          <div className="scroll-mt-20 rounded-2xl border border-[#E8D5A3] bg-[#FFFFFF] p-2 shadow-sm">
+            <div role="tablist" aria-label="Saved catalog lists" className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                role="tab"
+                data-testid="saved-products-subtab"
+                aria-selected={savedSubTab === 'products'}
+                onClick={() => setSavedSubTab('products')}
+                className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                  savedSubTab === 'products'
+                    ? 'bg-[#5C0A1E] text-[#FFF8EC]'
+                    : 'bg-[#FFF8EC] text-[#2B2118] hover:bg-[#E8D5A3]/40'
+                }`}
+              >
+                <Package className="h-4 w-4 shrink-0" />
+                <span>Saved Products ({products.length})</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                data-testid="saved-basal-subtab"
+                aria-selected={savedSubTab === 'basal'}
+                onClick={() => setSavedSubTab('basal')}
+                className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                  savedSubTab === 'basal'
+                    ? 'bg-[#0B3D2E] text-[#FFF8EC]'
+                    : 'bg-[#FFF8EC] text-[#2B2118] hover:bg-[#E8D5A3]/40'
+                }`}
+              >
+                <Sprout className="h-4 w-4 shrink-0" />
+                <span>Saved Basal Dose ({basalDoses.length})</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Active Saved List View Only */}
+          {savedSubTab === 'products' ? (
+            <SavedProductsView
+              items={products}
+              loading={loading}
+              loadError={loadError}
+              searchQuery={productSearch}
+              onSearchChange={setProductSearch}
+              sortBy={productSort}
+              onSortChange={setProductSort}
+              onEdit={(item) => openEditModal('products', item)}
+              onDelete={(item) => {
+                setDeleteError(null);
+                setDeleting({kind: 'products', item});
+              }}
+            />
+          ) : (
+            <SavedBasalView
+              items={basalDoses}
+              loading={loading}
+              loadError={loadError}
+              searchQuery={basalSearch}
+              onSearchChange={setBasalSearch}
+              sortBy={basalSort}
+              onSortChange={setBasalSort}
+              onEdit={(item) => openEditModal('basal', item)}
+              onDelete={(item) => {
+                setDeleteError(null);
+                setDeleting({kind: 'basal', item});
+              }}
+            />
+          )}
+        </div>
       </div>
 
       {/* Edit Modal */}
@@ -778,9 +844,11 @@ export const ProductsTab: React.FC = () => {
               Confirm Delete
             </h3>
             <p className="mt-2 text-sm text-[#2B2118]/85">
-              Remove <span className="font-semibold text-[#2B2118]">{deleting.item.name}</span> (
-              {formatSmartDose(deleting.item.doseValue, deleting.item.formulation)}) from saved{' '}
-              {deleting.kind === 'products' ? 'products' : 'basal doses'}?
+              Remove <span className="font-semibold text-[#2B2118]">{deleting.item.name}</span>
+              {formatSmartDose(deleting.item.doseValue, deleting.item.formulation)
+                ? ` (${formatSmartDose(deleting.item.doseValue, deleting.item.formulation)})`
+                : ''}{' '}
+              from saved {deleting.kind === 'products' ? 'products' : 'basal doses'}?
             </p>
             {deleteError && (
               <p role="alert" className="mt-3 text-sm font-medium text-[#5C0A1E]">

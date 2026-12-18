@@ -1,7 +1,9 @@
 import React, {useState} from 'react';
 import {LogOut, Shield, Smartphone} from 'lucide-react';
+import type {ProductImportCategory} from '../../utils/productImportLogic';
 import {PWAInstallButton} from '../PWAInstallButton';
 import {BackupManager} from '../settings/BackupManager';
+import {ProductImportManager} from '../settings/ProductImportManager';
 import {ScheduleFontSettingCard} from '../settings/ScheduleFontSettingCard';
 import {TemplateManager} from '../settings/TemplateManager';
 
@@ -9,12 +11,17 @@ interface SettingsTabProps {
   username: string;
   onLogout: () => Promise<void>;
   onAccountSynced?: (restoredUsername: string) => void;
+  onProductImportCompleted?: (result: {
+    category: ProductImportCategory;
+    message: string;
+  }) => void;
 }
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   username,
   onLogout,
   onAccountSynced,
+  onProductImportCompleted,
 }) => {
   const [templateSyncKey, setTemplateSyncKey] = useState(0);
 
@@ -32,6 +39,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       <TemplateManager key={templateSyncKey} />
 
       <BackupManager onBackupRestored={handleBackupRestored} />
+
+      <ProductImportManager onImportCompleted={onProductImportCompleted} />
 
       <section className="rounded-2xl border border-[#E8D5A3] bg-[#FFFFFF] p-6 shadow-sm">
         <div className="flex items-center gap-3">

@@ -26,7 +26,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="px-4 space-y-3">
       <ScheduleFontSettingCard key={`font-${templateSyncKey}`} />
 
       <TemplateManager key={templateSyncKey} />

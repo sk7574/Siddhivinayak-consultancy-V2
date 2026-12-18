@@ -356,7 +356,7 @@ export const ScheduleBuilder: React.FC = () => {
 
   return (
     <>
-      <div className="space-y-5">
+      <div className="px-4 space-y-3">
         {/* Mode Switcher: Selection vs A4 Preview */}
         <div
           role="tablist"

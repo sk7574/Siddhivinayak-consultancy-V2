@@ -395,7 +395,7 @@ export const ProductsTab: React.FC = () => {
 
   return (
     <>
-      <div className="space-y-5">
+      <div className="px-4 space-y-3">
         {/* Form Switcher: Products vs Basal Dose */}
         <div className="rounded-2xl border border-[#E8D5A3] bg-[#FFFFFF] p-2 shadow-sm">
           <div role="tablist" aria-label="Product sections" className="grid grid-cols-2 gap-2">

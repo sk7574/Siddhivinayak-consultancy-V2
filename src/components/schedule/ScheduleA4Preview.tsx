@@ -345,7 +345,7 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
   const isOverflowing = Boolean(layoutPlan && !layoutPlan.fitsWithinPage);
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Controls & Calibration Header */}
       <section className="rounded-2xl border border-[#E8D5A3] bg-[#FFFFFF] p-4 sm:p-5 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">

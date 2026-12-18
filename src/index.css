@@ -44,7 +44,7 @@
   }
 
   .main-pb-safe {
-    padding-bottom: calc(6rem + var(--safe-bottom));
+    padding-bottom: calc(5rem + var(--safe-bottom));
   }
 
   .modal-safe {

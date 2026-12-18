@@ -95,12 +95,12 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-5 sm:px-6 md:py-7 main-pb-safe md:pb-10 px-safe-only">
+        <main className="mx-auto w-full max-w-5xl flex-1 py-4 md:py-6 main-pb-safe md:pb-10 px-safe-only">
           {!isOnline && (
             <div
               role="status"
               data-testid="offline-mode-banner"
-              className="mb-4 flex items-center gap-2.5 rounded-xl border border-[#C9A227] bg-[#0B3D2E] px-4 py-2.5 text-xs sm:text-sm font-medium text-[#FFF8EC] shadow-sm"
+              className="mx-4 mb-3 flex items-center gap-2.5 rounded-xl border border-[#C9A227] bg-[#0B3D2E] px-4 py-2.5 text-xs sm:text-sm font-medium text-[#FFF8EC] shadow-sm"
             >
               <WifiOff className="h-4 w-4 shrink-0 text-[#E8D5A3]" />
               <span>Offline Mode — All features and IndexedDB storage are active without internet.</span>

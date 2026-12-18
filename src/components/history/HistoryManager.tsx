@@ -201,7 +201,7 @@ export const HistoryManager: React.FC = () => {
   };
 
   return (
-    <div className="space-y-5">
+    <div className="px-4 space-y-3">
       {/* Header & Multi-Select Bar */}
       <section className="rounded-2xl border border-[#E8D5A3] bg-[#FFFFFF] p-5 sm:p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">
@@ -336,7 +336,7 @@ export const HistoryManager: React.FC = () => {
           </button>
         </section>
       ) : (
-        <ul className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
           {visibleItems.map((item) => {
             const isSelected = selectedIds.includes(item.id);
             return (

@@ -90,7 +90,7 @@ export const SavedProductsView: React.FC<SavedProductsViewProps> = ({
       )}
 
       {!loading && !loadError && items.length > 0 && (
-        <div className="mt-5 space-y-5">
+        <div className="mt-4 space-y-3">
           {uncategorized.length > 0 && (
             <div
               data-testid="category-baki-section"

@@ -1,5 +1,10 @@
 import type {HistoryRecord} from './historyLogic';
 import type {ProductRecord} from './productLogic';
+import {
+  getSavedCategoriesInOrder,
+  hasScheduleCategoryProgress,
+  type ScheduleDraft,
+} from './scheduleLogic';
 
 const MONTHS_FULL = [
   'January',
@@ -34,6 +39,17 @@ export interface HomeDashboardStats {
   totalSchedulesShared: number;
   thisMonthSchedulesCount: number;
   totalFarmersCount: number;
+  historyCount: number;
+  draftsCount: number;
+}
+
+export function hasActiveDraftContent(draft: ScheduleDraft | null): boolean {
+  if (!draft) return false;
+  if (draft.farmerName.trim().length > 0) return true;
+  if (draft.category !== null) return true;
+  if (getSavedCategoriesInOrder(draft).length > 0) return true;
+  if (hasScheduleCategoryProgress(draft)) return true;
+  return false;
 }
 
 export function formatWelcomeDate(now: number | Date = new Date()): string {
@@ -50,7 +66,8 @@ export function computeHomeDashboardStats(
   products: readonly ProductRecord[],
   basalDoses: readonly ProductRecord[],
   history: readonly HistoryRecord[],
-  now: number = Date.now()
+  now: number = Date.now(),
+  activeDraft: ScheduleDraft | null = null
 ): HomeDashboardStats {
   const sprayProductsCount = products.filter((p) => p.category === 'Spray').length;
   const dripProductsCount = products.filter((p) => p.category === 'Drip').length;
@@ -89,5 +106,7 @@ export function computeHomeDashboardStats(
     totalSchedulesShared: history.length,
     thisMonthSchedulesCount,
     totalFarmersCount: farmerSet.size,
+    historyCount: history.length,
+    draftsCount: hasActiveDraftContent(activeDraft) ? 1 : 0,
   };
 }

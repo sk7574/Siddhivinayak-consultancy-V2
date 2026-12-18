@@ -73,7 +73,7 @@ export const BackupManager: React.FC<BackupManagerProps> = ({onBackupRestored}) 
       const blob = new Blob([jsonText], {type: 'application/json'});
       const filename = buildBackupFilename(payload.exportedAt);
 
-      const {outcome} = await shareOrDownloadFile(filename, blob, 'application/json', {
+      const {outcome, savedFolder} = await shareOrDownloadFile(filename, blob, 'application/json', {
         mode: 'download',
         title: filename,
         text: 'Siddhivinayak Agri Consultancy Full Device Backup',
@@ -85,9 +85,11 @@ export const BackupManager: React.FC<BackupManagerProps> = ({onBackupRestored}) 
       setLastBackupAt(payload.lastBackupAt);
       setShouldRemind(false);
       setStatusMessage(
-        outcome === 'shared'
-          ? `Backup ready to save/share (${filename}): ${payload.products.length} products, ${payload.basalDoses.length} basal doses, ${payload.template ? '1 template' : 'no template'}, ${payload.history.length} history items.`
-          : `Backup exported (${filename}): ${payload.products.length} products, ${payload.basalDoses.length} basal doses, ${payload.template ? '1 template' : 'no template'}, ${payload.history.length} history items. Reminder reset for 7 days.`
+        savedFolder
+          ? `Backup saved to ${savedFolder} folder (${filename}): ${payload.products.length} products, ${payload.basalDoses.length} basal doses, ${payload.template ? '1 template' : 'no template'}, ${payload.history.length} history items. Reminder reset for 7 days.`
+          : outcome === 'shared'
+            ? `Backup ready to save/share (${filename}): ${payload.products.length} products, ${payload.basalDoses.length} basal doses, ${payload.template ? '1 template' : 'no template'}, ${payload.history.length} history items.`
+            : `Backup exported (${filename}): ${payload.products.length} products, ${payload.basalDoses.length} basal doses, ${payload.template ? '1 template' : 'no template'}, ${payload.history.length} history items. Reminder reset for 7 days.`
       );
       showSuccessToast(BACKUP_EXPORT_TOAST);
     } catch (err) {

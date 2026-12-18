@@ -1,9 +1,11 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
+import {FileText, History} from 'lucide-react';
 import {
   DATA_UPDATED_EVENT,
   getAllBasalDoses,
   getAllHistory,
   getAllProducts,
+  loadActiveScheduleDraft,
 } from '../../db/storage';
 import type {MainTab} from '../../types/navigation';
 import type {HistoryRecord} from '../../utils/historyLogic';
@@ -12,16 +14,20 @@ import {
   formatWelcomeDate,
 } from '../../utils/homeDashboardLogic';
 import type {ProductRecord} from '../../utils/productLogic';
+import type {ScheduleDraft} from '../../utils/scheduleLogic';
 
 interface HomeTabProps {
   username: string;
   onNavigate: (tab: MainTab) => void;
 }
 
-export const HomeTab: React.FC<HomeTabProps> = () => {
+export const HomeTab: React.FC<HomeTabProps> = ({onNavigate}) => {
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [basalDoses, setBasalDoses] = useState<ProductRecord[]>([]);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
+  const [activeDraft, setActiveDraft] = useState<ScheduleDraft | null>(() =>
+    loadActiveScheduleDraft()
+  );
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [loadError, setLoadError] = useState(false);
 
@@ -35,6 +41,7 @@ export const HomeTab: React.FC<HomeTabProps> = () => {
       setProducts(loadedProducts);
       setBasalDoses(loadedBasalDoses);
       setHistory(loadedHistory);
+      setActiveDraft(loadActiveScheduleDraft());
       setNowMs(Date.now());
       setLoadError(false);
     } catch {
@@ -56,18 +63,20 @@ export const HomeTab: React.FC<HomeTabProps> = () => {
 
     window.addEventListener(DATA_UPDATED_EVENT, handleDataUpdated);
     window.addEventListener('focus', handleDataUpdated);
+    window.addEventListener('storage', handleDataUpdated);
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       window.removeEventListener(DATA_UPDATED_EVENT, handleDataUpdated);
       window.removeEventListener('focus', handleDataUpdated);
+      window.removeEventListener('storage', handleDataUpdated);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [loadDashboardData]);
 
   const stats = useMemo(
-    () => computeHomeDashboardStats(products, basalDoses, history, nowMs),
-    [products, basalDoses, history, nowMs]
+    () => computeHomeDashboardStats(products, basalDoses, history, nowMs, activeDraft),
+    [products, basalDoses, history, nowMs, activeDraft]
   );
 
   const welcomeDateLabel = useMemo(() => formatWelcomeDate(nowMs), [nowMs]);
@@ -178,6 +187,45 @@ export const HomeTab: React.FC<HomeTabProps> = () => {
             {stats.totalFarmersCount}
           </p>
         </div>
+      </section>
+
+      {/* History & Drafts KPI Cards */}
+      <section aria-label="History and draft statistics" className="grid grid-cols-2 gap-3">
+        <button
+          type="button"
+          data-testid="stat-card-history"
+          onClick={() => onNavigate('history')}
+          className="rounded-2xl border border-[#E8D5A3] bg-[#FFFFFF] p-3.5 sm:p-4 text-left transition-colors hover:border-[#C9A227] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A227]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#2B2118]/70">History</span>
+            <History className="h-4 w-4 shrink-0 text-[#5C0A1E]/75" aria-hidden="true" />
+          </div>
+          <p
+            data-testid="stat-history-count"
+            className="mt-1.5 font-display text-2xl sm:text-3xl font-bold tabular-nums text-[#5C0A1E]"
+          >
+            {stats.historyCount}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          data-testid="stat-card-drafts"
+          onClick={() => onNavigate('schedule')}
+          className="rounded-2xl border border-[#E8D5A3] bg-[#FFFFFF] p-3.5 sm:p-4 text-left transition-colors hover:border-[#C9A227] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A227]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-[#2B2118]/70">Drafts</span>
+            <FileText className="h-4 w-4 shrink-0 text-[#0B3D2E]/75" aria-hidden="true" />
+          </div>
+          <p
+            data-testid="stat-drafts-count"
+            className="mt-1.5 font-display text-2xl sm:text-3xl font-bold tabular-nums text-[#0B3D2E]"
+          >
+            {stats.draftsCount}
+          </p>
+        </button>
       </section>
     </div>
   );

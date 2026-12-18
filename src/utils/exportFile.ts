@@ -9,6 +9,10 @@ export type ExportOutcome = 'shared' | 'downloaded' | 'downloaded-fallback' | 'c
 export interface ExportPlatformAdapter {
   isNativePlatform: () => boolean;
   writeCacheFile: (fileName: string, base64Data: string) => Promise<{uri: string}>;
+  savePublicFile?: (
+    fileName: string,
+    base64Data: string
+  ) => Promise<{uri: string; folderName: string}>;
   nativeShare: (options: {
     title?: string;
     text?: string;
@@ -38,6 +42,17 @@ export function isShareCancelledError(err: unknown): boolean {
   }
   if (typeof err === 'object' && 'message' in err && typeof err.message === 'string') {
     return /\b(cancel|canceled|cancelled|dismissed|abort|aborted)\b/i.test(err.message);
+  }
+  return false;
+}
+
+export function isShareUnsupportedError(err: unknown): boolean {
+  if (!err) return false;
+  if (typeof TypeError !== 'undefined' && err instanceof TypeError) {
+    return true;
+  }
+  if (err instanceof Error && err.name === 'NotSupportedError') {
+    return true;
   }
   return false;
 }
@@ -93,23 +108,11 @@ async function blobToBase64(blob: Blob): Promise<string> {
   return bytesToBase64(new Uint8Array(buffer));
 }
 
-async function normalizeExportInput(
+function decodeStringExportInput(
   fileName: string,
-  data: Blob | string,
+  data: string,
   mimeType: string
-): Promise<{base64Data: string; blob: Blob; file: File}> {
-  if (typeof data !== 'string') {
-    const normalizedMime = mimeType || data.type || 'application/octet-stream';
-    const file =
-      typeof File !== 'undefined' && data instanceof File && data.name === fileName
-        ? data
-        : typeof File !== 'undefined'
-          ? new File([data], fileName, {type: normalizedMime})
-          : (data as unknown as File);
-    const base64Data = await blobToBase64(data);
-    return {base64Data, blob: data, file};
-  }
-
+): {base64Data: string; blob: Blob; file: File} {
   if (data.startsWith('data:')) {
     const commaIdx = data.indexOf(',');
     if (commaIdx === -1) {
@@ -158,6 +161,40 @@ async function normalizeExportInput(
   return {base64Data, blob, file};
 }
 
+function prepareWebBlobAndFile(
+  fileName: string,
+  data: Blob | string,
+  mimeType: string
+): {blob: Blob; file: File} {
+  if (typeof data !== 'string') {
+    const normalizedMime = mimeType || data.type || 'application/octet-stream';
+    const file =
+      typeof File !== 'undefined' && data instanceof File && data.name === fileName
+        ? data
+        : typeof File !== 'undefined'
+          ? new File([data], fileName, {type: normalizedMime})
+          : (data as unknown as File);
+    return {blob: data, file};
+  }
+
+  const decoded = decodeStringExportInput(fileName, data, mimeType);
+  return {blob: decoded.blob, file: decoded.file};
+}
+
+async function normalizeExportInput(
+  fileName: string,
+  data: Blob | string,
+  mimeType: string
+): Promise<{base64Data: string; blob: Blob; file: File}> {
+  if (typeof data !== 'string') {
+    const {blob, file} = prepareWebBlobAndFile(fileName, data, mimeType);
+    const base64Data = await blobToBase64(data);
+    return {base64Data, blob, file};
+  }
+
+  return decodeStringExportInput(fileName, data, mimeType);
+}
+
 export function triggerBrowserBlobDownload(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   try {
@@ -184,15 +221,33 @@ const defaultPlatformAdapter: ExportPlatformAdapter = {
     });
     return {uri: result.uri};
   },
+  savePublicFile: async (fileName: string, base64Data: string) => {
+    const result = await Filesystem.writeFile({
+      path: fileName,
+      data: base64Data,
+      directory: Directory.Documents,
+      recursive: true,
+    });
+    return {uri: result.uri, folderName: 'Documents'};
+  },
   nativeShare: async (shareOptions) => {
     await Share.share(shareOptions);
   },
   browserShare: async (payload: ShareData) => {
-    const canShareFiles =
-      typeof navigator !== 'undefined' &&
-      typeof navigator.share === 'function' &&
-      typeof navigator.canShare === 'function' &&
-      navigator.canShare(payload);
+    if (
+      typeof navigator === 'undefined' ||
+      typeof navigator.share !== 'function' ||
+      typeof navigator.canShare !== 'function'
+    ) {
+      return false;
+    }
+
+    let canShareFiles = false;
+    try {
+      canShareFiles = navigator.canShare(payload);
+    } catch {
+      return false;
+    }
 
     if (!canShareFiles) {
       return false;
@@ -208,12 +263,35 @@ export async function shareOrDownloadFile(
   data: Blob | string,
   mimeType: string,
   options: ShareOrDownloadOptions = {}
-): Promise<{outcome: ExportOutcome}> {
+): Promise<{outcome: ExportOutcome; savedFolder?: string; savedUri?: string}> {
   const mode: ExportMode = options.mode ?? 'share';
   const adapter = options.platformOverride ?? defaultPlatformAdapter;
-  const normalized = await normalizeExportInput(fileName, data, mimeType);
 
   if (adapter.isNativePlatform()) {
+    const normalized = await normalizeExportInput(fileName, data, mimeType);
+
+    if (mode === 'download') {
+      if (!adapter.savePublicFile) {
+        throw new Error(`Could not save ${fileName} to phone storage: storage plugin unavailable.`);
+      }
+      let saved: {uri: string; folderName: string};
+      try {
+        saved = await adapter.savePublicFile(fileName, normalized.base64Data);
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err ?? '');
+        throw new Error(
+          detail
+            ? `Could not save ${fileName} to Documents folder: ${detail}`
+            : `Could not save ${fileName} to Documents folder.`
+        );
+      }
+      return {
+        outcome: 'downloaded',
+        savedFolder: saved.folderName || 'Documents',
+        savedUri: saved.uri,
+      };
+    }
+
     let written: {uri: string};
     try {
       written = await adapter.writeCacheFile(fileName, normalized.base64Data);
@@ -251,16 +329,17 @@ export async function shareOrDownloadFile(
     }
   }
 
-  // Web / PWA behavior preserved identically
+  // Web / PWA: keep execution synchronous until navigator.share(...) so user gesture does not expire
+  const {blob, file} = prepareWebBlobAndFile(fileName, data, mimeType);
   const runBrowserDownload = adapter.browserDownload ?? triggerBrowserBlobDownload;
 
   if (mode === 'download') {
-    runBrowserDownload(normalized.blob, fileName);
+    runBrowserDownload(blob, fileName);
     return {outcome: 'downloaded'};
   }
 
   // Strictly file-only Web Share payload (never include text, title, or url for WhatsApp Web compatibility)
-  const sharePayload: ShareData = {files: [normalized.file]};
+  const sharePayload: ShareData = {files: [file]};
   const runBrowserShare = adapter.browserShare ?? defaultPlatformAdapter.browserShare!;
   try {
     const shared = await runBrowserShare(sharePayload);
@@ -271,9 +350,13 @@ export async function shareOrDownloadFile(
     if (isShareCancelledError(err)) {
       return {outcome: 'cancelled'};
     }
+    if (isShareUnsupportedError(err)) {
+      runBrowserDownload(blob, fileName);
+      return {outcome: 'downloaded-fallback'};
+    }
     throw err;
   }
 
-  runBrowserDownload(normalized.blob, fileName);
+  runBrowserDownload(blob, fileName);
   return {outcome: 'downloaded-fallback'};
 }

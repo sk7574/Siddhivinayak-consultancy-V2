@@ -4,8 +4,10 @@ import type {HistoryRecord} from './historyLogic.ts';
 import {
   computeHomeDashboardStats,
   formatWelcomeDate,
+  hasActiveDraftContent,
 } from './homeDashboardLogic.ts';
 import type {ProductRecord} from './productLogic.ts';
+import {createInitialScheduleDraft} from './scheduleLogic.ts';
 
 function makeProduct(
   id: string,
@@ -46,7 +48,7 @@ test('formatWelcomeDate renders readable day, date, month, and year', () => {
 
 test('computeHomeDashboardStats handles empty database gracefully with all zeros', () => {
   const now = new Date(2026, 11, 17, 15, 0).getTime();
-  const stats = computeHomeDashboardStats([], [], [], now);
+  const stats = computeHomeDashboardStats([], [], [], now, null);
 
   assert.equal(stats.totalProducts, 0);
   assert.equal(stats.sprayProductsCount, 0);
@@ -55,9 +57,24 @@ test('computeHomeDashboardStats handles empty database gracefully with all zeros
   assert.equal(stats.totalSchedulesShared, 0);
   assert.equal(stats.thisMonthSchedulesCount, 0);
   assert.equal(stats.totalFarmersCount, 0);
+  assert.equal(stats.historyCount, 0);
+  assert.equal(stats.draftsCount, 0);
 });
 
-test('computeHomeDashboardStats aggregates product counts and schedule/farmer KPI metrics', () => {
+test('hasActiveDraftContent detects empty vs active schedule drafts accurately', () => {
+  assert.equal(hasActiveDraftContent(null), false);
+
+  const emptyDraft = createInitialScheduleDraft('d1', null);
+  assert.equal(hasActiveDraftContent(emptyDraft), false);
+
+  const namedDraft = {...emptyDraft, farmerName: 'Ramesh Patil'};
+  assert.equal(hasActiveDraftContent(namedDraft), true);
+
+  const categoryDraft = createInitialScheduleDraft('d2', 'spray');
+  assert.equal(hasActiveDraftContent(categoryDraft), true);
+});
+
+test('computeHomeDashboardStats aggregates product counts, schedule/farmer KPIs, historyCount, and draftsCount', () => {
   const now = new Date(2026, 11, 17, 15, 0).getTime();
 
   const products: ProductRecord[] = [
@@ -109,7 +126,12 @@ test('computeHomeDashboardStats aggregates product counts and schedule/farmer KP
     }),
   ];
 
-  const stats = computeHomeDashboardStats(products, basalDoses, history, now);
+  const activeDraft = {
+    ...createInitialScheduleDraft('d1', 'spray'),
+    farmerName: 'Vijay Patil',
+  };
+
+  const stats = computeHomeDashboardStats(products, basalDoses, history, now, activeDraft);
 
   assert.equal(stats.totalProducts, 5);
   assert.equal(stats.sprayProductsCount, 2);
@@ -119,4 +141,6 @@ test('computeHomeDashboardStats aggregates product counts and schedule/farmer KP
   assert.equal(stats.totalSchedulesShared, 6);
   assert.equal(stats.thisMonthSchedulesCount, 5);
   assert.equal(stats.totalFarmersCount, 5); // Ramesh Patil counted once case-insensitively
+  assert.equal(stats.historyCount, 6);
+  assert.equal(stats.draftsCount, 1);
 });

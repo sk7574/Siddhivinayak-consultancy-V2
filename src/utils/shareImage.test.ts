@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildA4PreviewRenderKey,
   buildImageOnlySharePayload,
   buildScheduleImageFilename,
   dataUrlToPngFile,
   formatByteSize,
+  getA4ShareButtonState,
 } from './shareImage.ts';
+import {createInitialScheduleDraft} from './scheduleLogic.ts';
 
 test('buildScheduleImageFilename formats FarmerName + first Date and strips spaces/special characters', () => {
   assert.equal(
@@ -61,4 +64,89 @@ test('dataUrlToPngFile converts base64 data URL offline without fetch', async ()
   assert.equal(file.name, 'offline-schedule.png');
   assert.equal(file.type, 'image/png');
   assert.equal(file.size > 0, true);
+});
+
+test('getA4ShareButtonState shows Preparing... and disables button until A4 file is ready', () => {
+  assert.deepEqual(
+    getA4ShareButtonState({
+      loadingSettings: true,
+      isPreparingImage: false,
+      isExporting: false,
+      hasPreparedImage: false,
+      hasLayoutPlan: false,
+      fitsWithinPage: false,
+      hasRenderError: false,
+    }),
+    {isPreparing: true, disabled: true, label: 'Preparing...'}
+  );
+
+  assert.deepEqual(
+    getA4ShareButtonState({
+      loadingSettings: false,
+      isPreparingImage: true,
+      isExporting: false,
+      hasPreparedImage: false,
+      hasLayoutPlan: true,
+      fitsWithinPage: true,
+      hasRenderError: false,
+    }),
+    {isPreparing: true, disabled: true, label: 'Preparing...'}
+  );
+
+  assert.deepEqual(
+    getA4ShareButtonState({
+      loadingSettings: false,
+      isPreparingImage: false,
+      isExporting: false,
+      hasPreparedImage: true,
+      hasLayoutPlan: true,
+      fitsWithinPage: true,
+      hasRenderError: false,
+    }),
+    {isPreparing: false, disabled: false, label: 'Share Image'}
+  );
+
+  assert.deepEqual(
+    getA4ShareButtonState({
+      loadingSettings: false,
+      isPreparingImage: false,
+      isExporting: false,
+      hasPreparedImage: false,
+      hasLayoutPlan: true,
+      fitsWithinPage: false,
+      hasRenderError: false,
+    }),
+    {isPreparing: false, disabled: true, label: 'Share Image'}
+  );
+
+  assert.deepEqual(
+    getA4ShareButtonState({
+      loadingSettings: false,
+      isPreparingImage: false,
+      isExporting: true,
+      hasPreparedImage: true,
+      hasLayoutPlan: true,
+      fitsWithinPage: true,
+      hasRenderError: false,
+    }),
+    {isPreparing: false, disabled: true, label: 'Share Image'}
+  );
+});
+
+test('buildA4PreviewRenderKey changes when schedule data or layout settings change', () => {
+  const draftA = createInitialScheduleDraft('d1', 'spray');
+  draftA.farmerName = 'Ramesh Patil';
+  const draftB = createInitialScheduleDraft('d1', 'spray');
+  draftB.farmerName = 'Suresh Patil';
+
+  const keyA = buildA4PreviewRenderKey(draftA, null, 25, 130);
+  const keyASame = buildA4PreviewRenderKey(draftA, null, 25, 130);
+  const keyFarmerChanged = buildA4PreviewRenderKey(draftB, null, 25, 130);
+  const keyFontChanged = buildA4PreviewRenderKey(draftA, null, 25, 135);
+  const keyTopChanged = buildA4PreviewRenderKey(draftA, null, 30, 130);
+
+  assert.equal(keyA, keyASame);
+  assert.notEqual(keyA, keyFarmerChanged);
+  assert.notEqual(keyA, keyFontChanged);
+  assert.notEqual(keyA, keyTopChanged);
 });

@@ -178,16 +178,21 @@ export const HistoryManager: React.FC = () => {
     setStatusMessage('');
     setModalSharing(true);
     try {
-      const {outcome} = await shareOrDownloadFile(item.fileName, item.imageDataUrl, 'image/png', {
-        mode: 'download',
-        title: item.fileName,
-        text: `${item.farmerName} A4 Schedule`,
-      });
-      if (outcome === 'downloaded') {
+      const {outcome, savedFolder} = await shareOrDownloadFile(
+        item.fileName,
+        item.imageDataUrl,
+        'image/png',
+        {
+          mode: 'download',
+          title: item.fileName,
+          text: `${item.farmerName} A4 Schedule`,
+        }
+      );
+      if (savedFolder) {
+        setStatusMessage(`Image saved to ${savedFolder} folder (${item.fileName}).`);
+        showSuccessToast(`Image saved to ${savedFolder} ✓`);
+      } else if (outcome === 'downloaded') {
         setStatusMessage(`Downloaded ${item.fileName}.`);
-        showSuccessToast(formatDownloadToast(item.fileName));
-      } else if (outcome === 'shared') {
-        setStatusMessage(`Opened share/save options for ${item.fileName}.`);
         showSuccessToast(formatDownloadToast(item.fileName));
       }
     } catch (err) {

@@ -37,7 +37,7 @@ import {
   type ScheduleDoseIssue,
   type ScheduleDraft,
 } from '../../utils/scheduleLogic';
-import {shareOrDownloadFile} from '../../utils/exportFile';
+import {isShareCancelledError, shareOrDownloadFile} from '../../utils/exportFile';
 import {
   SCHEDULE_SHARE_TOAST,
   formatDownloadToast,
@@ -46,10 +46,12 @@ import {
 } from '../../utils/toast';
 import {
   blobToDataUrl,
+  buildA4PreviewRenderKey,
   buildScheduleImageFilename,
   canvasToPngBlob,
   formatByteSize,
   generateThumbnailDataUrl,
+  getA4ShareButtonState,
 } from '../../utils/shareImage';
 import {
   clampHeaderTopPercent,
@@ -70,6 +72,13 @@ interface ScheduleA4PreviewProps {
   onDeleteSection?: (category: ScheduleCategory) => void;
 }
 
+interface PreparedA4Image {
+  file: File;
+  blob: Blob;
+  fileName: string;
+  renderKey: string;
+}
+
 export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
   draft,
   onBackToEdit,
@@ -77,6 +86,7 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
   onDeleteSection,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const preparedRenderKeyRef = useRef<string | null>(null);
   const [template, setTemplate] = useState<TemplateRecord | null>(null);
   const [loadingSettings, setLoadingSettings] = useState(true);
   const [topPercent, setTopPercent] = useState<number>(DEFAULT_HEADER_TOP_PERCENT);
@@ -84,6 +94,8 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
   const [startLocked, setStartLocked] = useState<boolean>(false);
   const [fontLocked, setFontLocked] = useState<boolean>(false);
   const [layoutPlan, setLayoutPlan] = useState<A4LayoutPlan | null>(null);
+  const [preparedImage, setPreparedImage] = useState<PreparedA4Image | null>(null);
+  const [isPreparingImage, setIsPreparingImage] = useState<boolean>(false);
   const [renderError, setRenderError] = useState('');
   const [actionStatus, setActionStatus] = useState('');
   const [isExporting, setIsExporting] = useState(false);
@@ -97,6 +109,10 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
   const orderedSections = useMemo(
     () => getEffectiveCategorySections(previewDraft),
     [previewDraft]
+  );
+  const renderKey = useMemo(
+    () => buildA4PreviewRenderKey(previewDraft, template, topPercent, fontPercent),
+    [previewDraft, template, topPercent, fontPercent]
   );
 
   useEffect(() => {
@@ -132,10 +148,20 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
 
   useEffect(() => {
     if (loadingSettings) return;
+    if (preparedRenderKeyRef.current === renderKey) {
+      return;
+    }
     let cancelled = false;
-    const draw = async () => {
+    preparedRenderKeyRef.current = null;
+    setPreparedImage(null);
+    setIsPreparingImage(true);
+
+    const drawAndPrepare = async () => {
       const canvas = canvasRef.current;
-      if (!canvas) return;
+      if (!canvas) {
+        if (!cancelled) setIsPreparingImage(false);
+        return;
+      }
       try {
         setRenderError('');
         const plan = await renderScheduleToA4Canvas(
@@ -145,22 +171,39 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
           topPercent,
           fontPercent
         );
-        if (!cancelled) {
-          setLayoutPlan(plan);
+        if (cancelled) return;
+        setLayoutPlan(plan);
+
+        if (!plan.fitsWithinPage) {
+          setPreparedImage(null);
+          return;
         }
+
+        const blob = await canvasToPngBlob(canvas);
+        if (cancelled) return;
+        const firstScheduleDate = getFirstScheduleDateAcrossDraft(previewDraft);
+        const fileName = buildScheduleImageFilename(previewDraft.farmerName, firstScheduleDate);
+        const file = new File([blob], fileName, {type: 'image/png'});
+        preparedRenderKeyRef.current = renderKey;
+        setPreparedImage({file, blob, fileName, renderKey});
       } catch (err) {
         if (!cancelled) {
+          setPreparedImage(null);
           setRenderError(
             err instanceof Error ? err.message : 'Could not render A4 schedule preview.'
           );
         }
+      } finally {
+        if (!cancelled) {
+          setIsPreparingImage(false);
+        }
       }
     };
-    void draw();
+    void drawAndPrepare();
     return () => {
       cancelled = true;
     };
-  }, [previewDraft, template, topPercent, fontPercent, loadingSettings]);
+  }, [renderKey, previewDraft, template, topPercent, fontPercent, loadingSettings]);
 
   const handleSliderChange = async (value: number) => {
     if (startLocked) return;
@@ -188,6 +231,15 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
   };
 
   const canExport = Boolean(layoutPlan && layoutPlan.fitsWithinPage && !isExporting);
+  const shareButtonState = getA4ShareButtonState({
+    loadingSettings,
+    isPreparingImage,
+    isExporting,
+    hasPreparedImage: preparedImage !== null && preparedImage.renderKey === renderKey,
+    hasLayoutPlan: layoutPlan !== null,
+    fitsWithinPage: Boolean(layoutPlan?.fitsWithinPage),
+    hasRenderError: renderError.length > 0,
+  });
 
   const exportPngFile = async (
     activeDraft: ScheduleDraft
@@ -212,13 +264,17 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
   const archiveToHistory = async (
     activeDraft: ScheduleDraft,
     blob: Blob,
-    canvas: HTMLCanvasElement,
+    canvas: HTMLCanvasElement | null,
     fileName: string,
-    actionType: 'shared' | 'downloaded'
+    actionType: 'shared' | 'downloaded',
+    precomputedThumbnailDataUrl?: string
   ) => {
     const [imageDataUrl, thumbnailDataUrl] = await Promise.all([
       blobToDataUrl(blob),
-      Promise.resolve(generateThumbnailDataUrl(canvas)),
+      Promise.resolve(
+        precomputedThumbnailDataUrl ??
+          (canvas ? generateThumbnailDataUrl(canvas) : blobToDataUrl(blob))
+      ),
     ]);
     const meta = buildHistoryCategoryMetadata(activeDraft);
 
@@ -248,35 +304,57 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
       setDoseWarnings(doseIssues);
       return;
     }
-    if (!canExport) return;
+    if (shareButtonState.disabled || !preparedImage) return;
+
+    const readyImage = preparedImage;
+    const canvas = canvasRef.current;
+    const sizeLabel = formatByteSize(readyImage.blob.size);
+    const scheduleLabel = `${previewDraft.farmerName.trim() || 'Farmer'} A4 Schedule`;
+
     setRenderError('');
     setActionStatus('');
     setIsExporting(true);
     try {
-      const committedDraft = onCommitCurrentCategory ? onCommitCurrentCategory() : previewDraft;
-      const result = await exportPngFile(committedDraft);
-      if (!result) return;
-      const sizeLabel = formatByteSize(result.blob.size);
-      const scheduleLabel = `${committedDraft.farmerName.trim() || 'Farmer'} A4 Schedule`;
-      const {outcome} = await shareOrDownloadFile(result.file.name, result.file, 'image/png', {
-        mode: 'share',
-        title: result.file.name,
-        text: scheduleLabel,
-      });
-      if (outcome === 'shared') {
-        await archiveToHistory(committedDraft, result.blob, result.canvas, result.file.name, 'shared');
-        setActionStatus(
-          `Shared A4 schedule image (${A4_WIDTH} × ${A4_HEIGHT} px · ${sizeLabel}) and saved to History.`
+      // Call share immediately with the pre-generated file before any async work or draft state mutations
+      const {outcome} = await shareOrDownloadFile(
+        readyImage.fileName,
+        readyImage.file,
+        'image/png',
+        {
+          mode: 'share',
+          title: readyImage.fileName,
+          text: scheduleLabel,
+        }
+      );
+      if (outcome === 'cancelled') {
+        return;
+      }
+      if (outcome === 'shared' || outcome === 'downloaded-fallback') {
+        const thumbnailDataUrl = canvas ? generateThumbnailDataUrl(canvas) : undefined;
+        const committedDraft = onCommitCurrentCategory ? onCommitCurrentCategory() : previewDraft;
+        await archiveToHistory(
+          committedDraft,
+          readyImage.blob,
+          canvas,
+          readyImage.fileName,
+          'shared',
+          thumbnailDataUrl
         );
-        showSuccessToast(SCHEDULE_SHARE_TOAST);
-      } else if (outcome === 'downloaded-fallback') {
-        await archiveToHistory(committedDraft, result.blob, result.canvas, result.file.name, 'shared');
-        setActionStatus(
-          `Direct share sheet is unavailable on this browser. Downloaded A4 image (${A4_WIDTH} × ${A4_HEIGHT} px · ${sizeLabel}) and saved to History.`
-        );
+        if (outcome === 'shared') {
+          setActionStatus(
+            `Shared A4 schedule image (${A4_WIDTH} × ${A4_HEIGHT} px · ${sizeLabel}) and saved to History.`
+          );
+        } else {
+          setActionStatus(
+            `Direct share sheet is unavailable on this browser. Downloaded A4 image (${A4_WIDTH} × ${A4_HEIGHT} px · ${sizeLabel}) and saved to History.`
+          );
+        }
         showSuccessToast(SCHEDULE_SHARE_TOAST);
       }
     } catch (err) {
+      if (isShareCancelledError(err)) {
+        return;
+      }
       const msg =
         err instanceof Error ? err.message : 'Could not share the A4 schedule image.';
       setRenderError(msg);
@@ -302,25 +380,31 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
       if (!result) return;
       const sizeLabel = formatByteSize(result.blob.size);
       const scheduleLabel = `${committedDraft.farmerName.trim() || 'Farmer'} A4 Schedule`;
-      const {outcome} = await shareOrDownloadFile(result.file.name, result.file, 'image/png', {
-        mode: 'download',
-        title: result.file.name,
-        text: scheduleLabel,
-      });
+      const {outcome, savedFolder} = await shareOrDownloadFile(
+        result.file.name,
+        result.file,
+        'image/png',
+        {
+          mode: 'download',
+          title: result.file.name,
+          text: scheduleLabel,
+        }
+      );
       if (outcome === 'cancelled') {
         return;
       }
       await archiveToHistory(committedDraft, result.blob, result.canvas, result.file.name, 'downloaded');
-      if (outcome === 'shared') {
+      if (savedFolder) {
         setActionStatus(
-          `Opened share/save options for A4 image (${A4_WIDTH} × ${A4_HEIGHT} px · ${sizeLabel}) and saved to History.`
+          `Image saved to ${savedFolder} folder (${result.file.name} · ${A4_WIDTH} × ${A4_HEIGHT} px · ${sizeLabel}) and saved to History.`
         );
+        showSuccessToast(`Image saved to ${savedFolder} ✓`);
       } else {
         setActionStatus(
           `Downloaded high-resolution A4 image (${A4_WIDTH} × ${A4_HEIGHT} px · ${sizeLabel}) and saved to History.`
         );
+        showSuccessToast(formatDownloadToast(result.file.name));
       }
-      showSuccessToast(formatDownloadToast(result.file.name));
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Could not download the A4 schedule image.';
@@ -370,12 +454,13 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <button
             type="button"
+            data-testid="share-schedule-image-button"
             onClick={() => void handleShareImage()}
-            disabled={!canExport}
+            disabled={shareButtonState.disabled}
             className="inline-flex min-h-[48px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#0B3D2E] px-5 py-2.5 text-sm font-semibold text-[#FFF8EC] shadow-sm transition-colors hover:bg-[#0B3D2E]/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A227] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
           >
             <Share2 className="h-4 w-4 shrink-0" />
-            <span>{isExporting ? 'Preparing Image...' : 'Share Image'}</span>
+            <span>{shareButtonState.label}</span>
           </button>
 
           <button

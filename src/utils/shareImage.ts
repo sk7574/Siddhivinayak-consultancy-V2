@@ -1,5 +1,59 @@
 import {shareOrDownloadFile, triggerBrowserBlobDownload} from './exportFile';
-import {normalizeScheduleDateDisplay} from './scheduleLogic';
+import {normalizeScheduleDateDisplay, type ScheduleDraft} from './scheduleLogic';
+import type {TemplateRecord} from './templateLogic';
+
+export interface A4ShareButtonStateInput {
+  loadingSettings: boolean;
+  isPreparingImage: boolean;
+  isExporting: boolean;
+  hasPreparedImage: boolean;
+  hasLayoutPlan: boolean;
+  fitsWithinPage: boolean;
+  hasRenderError: boolean;
+}
+
+export interface A4ShareButtonState {
+  isPreparing: boolean;
+  disabled: boolean;
+  label: 'Preparing...' | 'Share Image';
+}
+
+export function buildA4PreviewRenderKey(
+  previewDraft: ScheduleDraft,
+  template: TemplateRecord | null,
+  topPercent: number,
+  fontPercent: number
+): string {
+  return JSON.stringify({
+    draft: previewDraft,
+    templateKey: template ? `${template.updatedAt}:${template.mimeType}:${template.dataUrl.length}` : 'none',
+    topPercent,
+    fontPercent,
+  });
+}
+
+export function getA4ShareButtonState(input: A4ShareButtonStateInput): A4ShareButtonState {
+  if (input.loadingSettings) {
+    return {isPreparing: true, disabled: true, label: 'Preparing...'};
+  }
+  if (input.hasRenderError) {
+    return {isPreparing: false, disabled: true, label: 'Share Image'};
+  }
+  if (!input.hasLayoutPlan) {
+    return {isPreparing: true, disabled: true, label: 'Preparing...'};
+  }
+  if (!input.fitsWithinPage) {
+    return {isPreparing: false, disabled: true, label: 'Share Image'};
+  }
+  if (input.isPreparingImage || !input.hasPreparedImage) {
+    return {isPreparing: true, disabled: true, label: 'Preparing...'};
+  }
+  return {
+    isPreparing: false,
+    disabled: input.isExporting,
+    label: 'Share Image',
+  };
+}
 
 export function buildScheduleImageFilename(farmerName: string, firstDate?: string): string {
   const cleanFarmer = farmerName

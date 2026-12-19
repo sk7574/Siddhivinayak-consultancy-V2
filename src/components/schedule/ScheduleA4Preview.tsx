@@ -47,6 +47,7 @@ import {
 import {
   blobToDataUrl,
   buildA4PreviewRenderKey,
+  buildScheduleExportTitle,
   buildScheduleImageFilename,
   canvasToPngBlob,
   formatByteSize,
@@ -76,6 +77,7 @@ interface PreparedA4Image {
   file: File;
   blob: Blob;
   fileName: string;
+  exportTitle: string;
   renderKey: string;
 }
 
@@ -182,10 +184,11 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
         const blob = await canvasToPngBlob(canvas);
         if (cancelled) return;
         const firstScheduleDate = getFirstScheduleDateAcrossDraft(previewDraft);
+        const exportTitle = buildScheduleExportTitle(previewDraft.farmerName, firstScheduleDate);
         const fileName = buildScheduleImageFilename(previewDraft.farmerName, firstScheduleDate);
         const file = new File([blob], fileName, {type: 'image/png'});
         preparedRenderKeyRef.current = renderKey;
-        setPreparedImage({file, blob, fileName, renderKey});
+        setPreparedImage({file, blob, fileName, exportTitle, renderKey});
       } catch (err) {
         if (!cancelled) {
           setPreparedImage(null);
@@ -309,7 +312,6 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
     const readyImage = preparedImage;
     const canvas = canvasRef.current;
     const sizeLabel = formatByteSize(readyImage.blob.size);
-    const scheduleLabel = `${previewDraft.farmerName.trim() || 'Farmer'} A4 Schedule`;
 
     setRenderError('');
     setActionStatus('');
@@ -322,8 +324,8 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
         'image/png',
         {
           mode: 'share',
-          title: readyImage.fileName,
-          text: scheduleLabel,
+          title: readyImage.exportTitle,
+          text: readyImage.exportTitle,
         }
       );
       if (outcome === 'cancelled') {
@@ -379,15 +381,16 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
       const result = await exportPngFile(committedDraft);
       if (!result) return;
       const sizeLabel = formatByteSize(result.blob.size);
-      const scheduleLabel = `${committedDraft.farmerName.trim() || 'Farmer'} A4 Schedule`;
+      const firstScheduleDate = getFirstScheduleDateAcrossDraft(committedDraft);
+      const exportTitle = buildScheduleExportTitle(committedDraft.farmerName, firstScheduleDate);
       const {outcome, savedFolder} = await shareOrDownloadFile(
         result.file.name,
         result.file,
         'image/png',
         {
           mode: 'download',
-          title: result.file.name,
-          text: scheduleLabel,
+          title: exportTitle,
+          text: exportTitle,
         }
       );
       if (outcome === 'cancelled') {

@@ -27,6 +27,7 @@ import {
   type HistoryRecord,
 } from '../../utils/historyLogic';
 import {shareOrDownloadFile} from '../../utils/exportFile';
+import {getHistoryItemExportNaming} from '../../utils/shareImage';
 import {
   SCHEDULE_SHARE_TOAST,
   formatDownloadToast,
@@ -148,10 +149,11 @@ export const HistoryManager: React.FC = () => {
     setStatusMessage('');
     setModalSharing(true);
     try {
-      const {outcome} = await shareOrDownloadFile(item.fileName, item.imageDataUrl, 'image/png', {
+      const {title, fileName} = getHistoryItemExportNaming(item);
+      const {outcome} = await shareOrDownloadFile(fileName, item.imageDataUrl, 'image/png', {
         mode: 'share',
-        title: item.fileName,
-        text: `${item.farmerName} A4 Schedule`,
+        title,
+        text: title,
       });
       if (outcome === 'shared') {
         setStatusMessage(`Re-shared A4 image for ${item.farmerName}.`);
@@ -178,22 +180,23 @@ export const HistoryManager: React.FC = () => {
     setStatusMessage('');
     setModalSharing(true);
     try {
+      const {title, fileName} = getHistoryItemExportNaming(item);
       const {outcome, savedFolder} = await shareOrDownloadFile(
-        item.fileName,
+        fileName,
         item.imageDataUrl,
         'image/png',
         {
           mode: 'download',
-          title: item.fileName,
-          text: `${item.farmerName} A4 Schedule`,
+          title,
+          text: title,
         }
       );
       if (savedFolder) {
-        setStatusMessage(`Image saved to ${savedFolder} folder (${item.fileName}).`);
+        setStatusMessage(`Image saved to ${savedFolder} folder (${fileName}).`);
         showSuccessToast(`Image saved to ${savedFolder} ✓`);
       } else if (outcome === 'downloaded') {
-        setStatusMessage(`Downloaded ${item.fileName}.`);
-        showSuccessToast(formatDownloadToast(item.fileName));
+        setStatusMessage(`Downloaded ${fileName}.`);
+        showSuccessToast(formatDownloadToast(fileName));
       }
     } catch (err) {
       const msg =

@@ -3,41 +3,79 @@ import test from 'node:test';
 import {
   buildA4PreviewRenderKey,
   buildImageOnlySharePayload,
+  buildScheduleExportTitle,
   buildScheduleImageFilename,
   dataUrlToPngFile,
   formatByteSize,
+  formatScheduleDateDDMMYYYY,
   getA4ShareButtonState,
+  getHistoryItemExportNaming,
 } from './shareImage.ts';
 import {createInitialScheduleDraft} from './scheduleLogic.ts';
 
-test('buildScheduleImageFilename formats FarmerName + first Date and strips spaces/special characters', () => {
+test('buildScheduleExportTitle and buildScheduleImageFilename format Farmer Name + DD-MM-YYYY date safely across scripts and fallbacks', () => {
+  assert.equal(buildScheduleExportTitle('Raju bhai', '19 Dec 2026'), 'Raju bhai 19-12-2026');
   assert.equal(
-    buildScheduleImageFilename('Ramesh Patil', '18 Dec 2026'),
-    'Ramesh_Patil_18Dec2026.png'
+    buildScheduleImageFilename('Raju bhai', '19 Dec 2026'),
+    'Raju bhai 19-12-2026.png'
+  );
+
+  // Collapses extra spaces and strips forbidden filename characters / \ : * ? " < > |
+  assert.equal(
+    buildScheduleImageFilename('  Raju   / \\ : * ? " < > |   bhai  ', '2026-12-19'),
+    'Raju bhai 19-12-2026.png'
   );
   assert.equal(
-    buildScheduleImageFilename('Suresh Deshmukh (Plot 4)!', '2026-12-18'),
-    'Suresh_Deshmukh_Plot_4_18Dec2026.png'
+    buildScheduleImageFilename('Suresh Deshmukh (Plot 4)', '18/06/2026'),
+    'Suresh Deshmukh (Plot 4) 18-06-2026.png'
+  );
+
+  // Preserves Marathi / Hindi script as typed
+  assert.equal(
+    buildScheduleExportTitle('राजू   भाई', '19 Dec 2026'),
+    'राजू भाई 19-12-2026'
   );
   assert.equal(
-    buildScheduleImageFilename('  Ramesh @ Patil  ', '18/12/2026'),
-    'Ramesh_Patil_18Dec2026.png'
-  );
-  assert.equal(buildScheduleImageFilename('Ramesh Patil', ''), 'Ramesh_Patil.png');
-  assert.equal(buildScheduleImageFilename('   ', '   '), 'Schedule.png');
-  assert.equal(
-    buildScheduleImageFilename('रमेश पाटील', '18 Dec 2026'),
-    'रमेश_पाटील_18Dec2026.png'
+    buildScheduleImageFilename('राजू   भाई', '19 Dec 2026'),
+    'राजू भाई 19-12-2026.png'
   );
   assert.equal(
-    buildScheduleImageFilename('रमेश पाटील', '18/06/2026'),
-    'रमेश_पाटील_18Jun2026.png'
+    buildScheduleImageFilename('श्री. ज्ञानेश्वर शिंदे / प्लॉट २', '2026-06-18'),
+    'श्री. ज्ञानेश्वर शिंदे प्लॉट २ 18-06-2026.png'
   );
-  assert.equal(
-    buildScheduleImageFilename('श्री. ज्ञानेश्वर शिंदे (प्लॉट २)', '2026-06-18'),
-    'श्री_ज्ञानेश्वर_शिंदे_प्लॉट_२_18Jun2026.png'
+
+  // Fallbacks for missing farmer name and/or date (old drafts/history)
+  assert.equal(buildScheduleExportTitle('', '19 Dec 2026'), 'Schedule 19-12-2026');
+  assert.equal(buildScheduleImageFilename('   ', '19 Dec 2026'), 'Schedule 19-12-2026.png');
+  assert.equal(buildScheduleImageFilename('Raju bhai', ''), 'Raju bhai.png');
+  assert.equal(buildScheduleExportTitle('', ''), 'Schedule');
+  assert.equal(buildScheduleImageFilename('', ''), 'Schedule.png');
+  assert.equal(buildScheduleImageFilename(undefined, null), 'Schedule.png');
+  assert.equal(formatScheduleDateDDMMYYYY('9/6/2026'), '09-06-2026');
+});
+
+test('getHistoryItemExportNaming derives Farmer Name + DD-MM-YYYY title/fileName for normal and legacy history records', () => {
+  assert.deepEqual(
+    getHistoryItemExportNaming({
+      farmerName: 'Raju bhai',
+      scheduleDates: ['19 Dec 2026', '25 Dec 2026'],
+    }),
+    {title: 'Raju bhai 19-12-2026', fileName: 'Raju bhai 19-12-2026.png'}
   );
-  assert.equal(buildScheduleImageFilename('रमेश पाटील', ''), 'रमेश_पाटील.png');
+  assert.deepEqual(
+    getHistoryItemExportNaming({
+      farmerName: 'Unnamed Farmer',
+      categoryDates: [{date: '2026-12-19'}],
+    }),
+    {title: 'Schedule 19-12-2026', fileName: 'Schedule 19-12-2026.png'}
+  );
+  assert.deepEqual(
+    getHistoryItemExportNaming({
+      farmerName: '',
+      scheduleDates: [],
+    }),
+    {title: 'Schedule', fileName: 'Schedule.png'}
+  );
 });
 
 test('buildImageOnlySharePayload strictly includes only files and never text, title, or url', () => {

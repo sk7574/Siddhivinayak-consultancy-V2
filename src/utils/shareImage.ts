@@ -55,18 +55,129 @@ export function getA4ShareButtonState(input: A4ShareButtonStateInput): A4ShareBu
   };
 }
 
-export function buildScheduleImageFilename(farmerName: string, firstDate?: string): string {
-  const cleanFarmer = farmerName
-    .normalize('NFC')
-    .trim()
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '_')
-    .replace(/^_+|_+$/g, '')
-    .replace(/^\p{M}+/u, '');
-  const normalizedDate = firstDate ? normalizeScheduleDateDisplay(firstDate) : '';
-  const cleanDate = normalizedDate.normalize('NFC').replace(/[^\p{L}\p{M}\p{N}]+/gu, '');
+const ILLEGAL_FILENAME_CHARS_RE = /[\\/:*?"<>|\u0000-\u001F]/g;
 
-  const parts = [cleanFarmer, cleanDate].filter(Boolean);
-  return parts.length > 0 ? `${parts.join('_')}.png` : 'Schedule.png';
+const MONTH_NAME_TO_NUM: Record<string, string> = {
+  jan: '01',
+  january: '01',
+  feb: '02',
+  february: '02',
+  mar: '03',
+  march: '03',
+  apr: '04',
+  april: '04',
+  may: '05',
+  jun: '06',
+  june: '06',
+  jul: '07',
+  july: '07',
+  aug: '08',
+  august: '08',
+  sep: '09',
+  sept: '09',
+  september: '09',
+  oct: '10',
+  october: '10',
+  nov: '11',
+  november: '11',
+  dec: '12',
+  december: '12',
+};
+
+export function sanitizeScheduleFilenamePart(raw?: string | null): string {
+  if (!raw) return '';
+  return raw
+    .normalize('NFC')
+    .replace(ILLEGAL_FILENAME_CHARS_RE, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\p{M}+/u, '');
+}
+
+export function formatScheduleDateDDMMYYYY(rawDate?: string | null): string {
+  const trimmed = rawDate?.trim() ?? '';
+  if (!trimmed) return '';
+
+  // Match YYYY-MM-DD
+  const isoMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(trimmed);
+  if (isoMatch) {
+    const year = isoMatch[1];
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}-${year}`;
+    }
+  }
+
+  // Match DD/MM/YYYY or DD-MM-YYYY
+  const dmyMatch = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(trimmed);
+  if (dmyMatch) {
+    const day = Number(dmyMatch[1]);
+    const month = Number(dmyMatch[2]);
+    const year = dmyMatch[3];
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}-${year}`;
+    }
+  }
+
+  // Match DD MMM YYYY or DD MMMM YYYY (e.g. "19 Dec 2026")
+  const normalizedDisplay = normalizeScheduleDateDisplay(trimmed);
+  const candidate = normalizedDisplay || trimmed;
+  const namedMatch = /^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/.exec(candidate);
+  if (namedMatch) {
+    const day = Number(namedMatch[1]);
+    const monthStr = MONTH_NAME_TO_NUM[namedMatch[2].toLowerCase()];
+    const year = namedMatch[3];
+    if (monthStr && day >= 1 && day <= 31) {
+      return `${String(day).padStart(2, '0')}-${monthStr}-${year}`;
+    }
+  }
+
+  return sanitizeScheduleFilenamePart(candidate);
+}
+
+export function buildScheduleExportTitle(
+  farmerName?: string | null,
+  firstDate?: string | null
+): string {
+  const cleanFarmer = sanitizeScheduleFilenamePart(farmerName);
+  const cleanDate = formatScheduleDateDDMMYYYY(firstDate);
+
+  if (cleanFarmer && cleanDate) {
+    return `${cleanFarmer} ${cleanDate}`;
+  }
+  if (cleanFarmer) {
+    return cleanFarmer;
+  }
+  if (cleanDate) {
+    return `Schedule ${cleanDate}`;
+  }
+  return 'Schedule';
+}
+
+export function buildScheduleImageFilename(
+  farmerName?: string | null,
+  firstDate?: string | null
+): string {
+  return `${buildScheduleExportTitle(farmerName, firstDate)}.png`;
+}
+
+export function getHistoryItemExportNaming(item: {
+  farmerName?: string | null;
+  scheduleDates?: readonly string[];
+  categoryDates?: readonly {date?: string}[];
+}): {title: string; fileName: string} {
+  const firstDate =
+    item.scheduleDates?.find((d) => d && d.trim().length > 0) ??
+    item.categoryDates?.find((entry) => entry?.date && entry.date.trim().length > 0)?.date ??
+    '';
+  const normalizedFarmer =
+    item.farmerName?.trim() === 'Unnamed Farmer' ? '' : item.farmerName;
+  const title = buildScheduleExportTitle(normalizedFarmer, firstDate);
+  return {
+    title,
+    fileName: `${title}.png`,
+  };
 }
 
 export function buildImageOnlySharePayload(file: File): ShareData {
@@ -105,10 +216,11 @@ export function downloadImageBlob(blob: Blob, filename: string): void {
 export async function shareScheduleImageFile(
   file: File
 ): Promise<{outcome: 'shared' | 'downloaded' | 'downloaded-fallback' | 'cancelled'}> {
+  const shareTitle = file.name.replace(/\.png$/i, '');
   return shareOrDownloadFile(file.name, file, file.type || 'image/png', {
     mode: 'share',
-    title: file.name,
-    text: file.name,
+    title: shareTitle,
+    text: shareTitle,
   });
 }
 

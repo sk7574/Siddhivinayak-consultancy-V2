@@ -4,6 +4,8 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
+      android_signing:
+        - siddhivinayak
       node: 22
       java: 21
     scripts:
@@ -51,28 +53,6 @@ workflows:
       - name: Sync Capacitor Android project
         script: |
           npx cap sync android
-      - name: Decode fixed debug keystore
-        script: |
-          if [ -z "${DEBUG_KEYSTORE_BASE64:-}" ] || [ -z "${DEBUG_KEYSTORE_PASSWORD:-}" ] || [ -z "${DEBUG_KEY_ALIAS:-}" ] || [ -z "${DEBUG_KEY_PASSWORD:-}" ]; then
-            echo "ERROR: Missing fixed debug signing environment variables." >&2
-            echo "Please set DEBUG_KEYSTORE_BASE64, DEBUG_KEYSTORE_PASSWORD, DEBUG_KEY_ALIAS, and DEBUG_KEY_PASSWORD in Codemagic." >&2
-            exit 1
-          fi
-          KEYSTORE_FILE="/tmp/siddhivinayak-debug.keystore"
-          export KEYSTORE_FILE
-          node -e '
-            const fs = require("fs");
-            const b64 = (process.env.DEBUG_KEYSTORE_BASE64 || "").replace(/\s+/g, "");
-            if (!b64) {
-              throw new Error("DEBUG_KEYSTORE_BASE64 is empty");
-            }
-            fs.writeFileSync(process.env.KEYSTORE_FILE, Buffer.from(b64, "base64"));
-          '
-          keytool -list -keystore "$KEYSTORE_FILE" -storepass "$DEBUG_KEYSTORE_PASSWORD" -alias "$DEBUG_KEY_ALIAS" >/dev/null
-          if [ -n "${CM_ENV:-}" ]; then
-            echo "DEBUG_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$CM_ENV"
-          fi
-          echo "Fixed debug keystore decoded and verified at $KEYSTORE_FILE (alias: $DEBUG_KEY_ALIAS)"
       - name: Build Android debug APK
         script: |
           cd android
@@ -177,6 +157,36 @@ workflows:
           cd android
           chmod +x gradlew
           ./gradlew assembleRelease
+      - name: Verify release APK version and signature
+        script: |
+          VERSION_INFO=$(node -e '
+            const fs = require("fs");
+            const g = fs.readFileSync("android/app/build.gradle", "utf8");
+            const vn = g.match(/versionName\s+"([^"]+)"/);
+            const vc = g.match(/versionCode\s+(\d+)/);
+            if (!vn || !vc) process.exit(1);
+            process.stdout.write(`${vn[1]}|${vc[1]}`);
+          ')
+          VERSION="${VITE_APP_VERSION:-${VERSION_INFO%%|*}}"
+          VERSION_CODE="${VERSION_INFO##*|}"
+          RELEASE_APK="$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)"
+          if [ -z "$RELEASE_APK" ] || [ ! -f "$RELEASE_APK" ]; then
+            echo "Release APK not found in android/app/build/outputs/apk/release" >&2
+            exit 1
+          fi
+          echo "=========================================="
+          echo "APK File: $RELEASE_APK"
+          echo "versionName: $VERSION | versionCode: $VERSION_CODE"
+          echo "Signing Certificate Fingerprint:"
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          APKSIGNER="$(ls -d "$SDK_DIR"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$RELEASE_APK"
+          else
+            keytool -printcert -jarfile "$RELEASE_APK"
+          fi
+          echo "=========================================="
+          ls -lh "$RELEASE_APK"
     artifacts:
       - android/app/build/outputs/apk/release/*.apk
   generate-keystore:

@@ -18,12 +18,11 @@ android {
     }
     signingConfigs {
         debug {
-            def debugKeystorePath = System.getenv("DEBUG_KEYSTORE_PATH")
-            if (debugKeystorePath != null && !debugKeystorePath.trim().isEmpty()) {
-                storeFile file(debugKeystorePath.trim())
-                storePassword System.getenv("DEBUG_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("DEBUG_KEY_ALIAS")
-                keyPassword System.getenv("DEBUG_KEY_PASSWORD")
+            if (System.getenv("CM_KEYSTORE_PATH")) {
+                storeFile file(System.getenv("CM_KEYSTORE_PATH"))
+                storePassword System.getenv("CM_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("CM_KEY_ALIAS")
+                keyPassword System.getenv("CM_KEY_PASSWORD")
             }
         }
         release {

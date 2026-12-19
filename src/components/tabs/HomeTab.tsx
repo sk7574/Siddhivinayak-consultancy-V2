@@ -16,11 +16,17 @@ import {
 import type {ProductImportCategory} from '../../utils/productImportLogic';
 import type {ProductRecord} from '../../utils/productLogic';
 import type {ScheduleDraft} from '../../utils/scheduleLogic';
+import {
+  SavedCatalogSection,
+  type ImportLandingState,
+} from '../products/SavedCatalogSection';
 import {ProductImportManager} from '../settings/ProductImportManager';
 
 interface HomeTabProps {
   username: string;
   onNavigate: (tab: MainTab) => void;
+  importLanding?: ImportLandingState | null;
+  onDismissImportLanding?: () => void;
   onProductImportCompleted?: (result: {
     category: ProductImportCategory;
     message: string;
@@ -29,6 +35,8 @@ interface HomeTabProps {
 
 export const HomeTab: React.FC<HomeTabProps> = ({
   onNavigate,
+  importLanding = null,
+  onDismissImportLanding,
   onProductImportCompleted,
 }) => {
   const [products, setProducts] = useState<ProductRecord[]>([]);
@@ -38,6 +46,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     loadActiveScheduleDraft()
   );
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [loadError, setLoadError] = useState(false);
 
   const loadDashboardData = useCallback(async () => {
@@ -55,6 +64,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       setLoadError(false);
     } catch {
       setLoadError(true);
+    } finally {
+      setLoadingCatalog(false);
     }
   }, []);
 
@@ -236,6 +247,17 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </p>
         </button>
       </section>
+
+      <SavedCatalogSection
+        products={products}
+        basalDoses={basalDoses}
+        loading={loadingCatalog}
+        loadError={loadError ? 'Unable to load saved items from device storage.' : null}
+        importLanding={importLanding}
+        onDismissImportLanding={onDismissImportLanding}
+        onProductsChanged={setProducts}
+        onBasalDosesChanged={setBasalDoses}
+      />
 
       <ProductImportManager onImportCompleted={onProductImportCompleted} />
     </div>

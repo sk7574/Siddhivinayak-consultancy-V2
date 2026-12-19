@@ -6,7 +6,8 @@ import {MAIN_TABS, type MainTab} from '../types/navigation';
 import type {ProductImportCategory} from '../utils/productImportLogic';
 import {HistoryTab} from './tabs/HistoryTab';
 import {HomeTab} from './tabs/HomeTab';
-import {ProductsTab, type ProductsImportLandingState} from './tabs/ProductsTab';
+import type {ImportLandingState} from './products/SavedCatalogSection';
+import {ProductsTab} from './tabs/ProductsTab';
 import {ScheduleTab} from './tabs/ScheduleTab';
 import {SettingsTab} from './tabs/SettingsTab';
 
@@ -38,13 +39,12 @@ export const AppShell: React.FC<AppShellProps> = ({
   onAccountSynced,
 }) => {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
-  const [productsImportLanding, setProductsImportLanding] =
-    useState<ProductsImportLandingState | null>(null);
+  const [importLanding, setImportLanding] = useState<ImportLandingState | null>(null);
   const isOnline = useOnlineStatus();
 
   const handleTabSelect = (tab: MainTab) => {
-    if (tab !== 'products') {
-      setProductsImportLanding(null);
+    if (tab !== 'home') {
+      setImportLanding(null);
     }
     setActiveTab(tab);
   };
@@ -55,12 +55,12 @@ export const AppShell: React.FC<AppShellProps> = ({
     category: ProductImportCategory;
     message: string;
   }) => {
-    setProductsImportLanding({
+    setImportLanding({
       category: result.category,
       message: result.message,
       token: Date.now(),
     });
-    setActiveTab('products');
+    setActiveTab('home');
   };
 
   return (
@@ -132,15 +132,12 @@ export const AppShell: React.FC<AppShellProps> = ({
             <HomeTab
               username={username}
               onNavigate={handleTabSelect}
+              importLanding={importLanding}
+              onDismissImportLanding={() => setImportLanding(null)}
               onProductImportCompleted={handleProductImportCompleted}
             />
           )}
-          {activeTab === 'products' && (
-            <ProductsTab
-              importLanding={productsImportLanding}
-              onDismissImportLanding={() => setProductsImportLanding(null)}
-            />
-          )}
+          {activeTab === 'products' && <ProductsTab />}
           {activeTab === 'schedule' && <ScheduleTab />}
           {activeTab === 'history' && <HistoryTab />}
           {activeTab === 'settings' && (

@@ -51,14 +51,45 @@ workflows:
       - name: Sync Capacitor Android project
         script: |
           npx cap sync android
+      - name: Decode fixed debug keystore
+        script: |
+          if [ -z "${DEBUG_KEYSTORE_BASE64:-}" ] || [ -z "${DEBUG_KEYSTORE_PASSWORD:-}" ] || [ -z "${DEBUG_KEY_ALIAS:-}" ] || [ -z "${DEBUG_KEY_PASSWORD:-}" ]; then
+            echo "ERROR: Missing fixed debug signing environment variables." >&2
+            echo "Please set DEBUG_KEYSTORE_BASE64, DEBUG_KEYSTORE_PASSWORD, DEBUG_KEY_ALIAS, and DEBUG_KEY_PASSWORD in Codemagic." >&2
+            exit 1
+          fi
+          KEYSTORE_FILE="/tmp/siddhivinayak-debug.keystore"
+          export KEYSTORE_FILE
+          node -e '
+            const fs = require("fs");
+            const b64 = (process.env.DEBUG_KEYSTORE_BASE64 || "").replace(/\s+/g, "");
+            if (!b64) {
+              throw new Error("DEBUG_KEYSTORE_BASE64 is empty");
+            }
+            fs.writeFileSync(process.env.KEYSTORE_FILE, Buffer.from(b64, "base64"));
+          '
+          keytool -list -keystore "$KEYSTORE_FILE" -storepass "$DEBUG_KEYSTORE_PASSWORD" -alias "$DEBUG_KEY_ALIAS" >/dev/null
+          if [ -n "${CM_ENV:-}" ]; then
+            echo "DEBUG_KEYSTORE_PATH=$KEYSTORE_FILE" >> "$CM_ENV"
+          fi
+          echo "Fixed debug keystore decoded and verified at $KEYSTORE_FILE (alias: $DEBUG_KEY_ALIAS)"
       - name: Build Android debug APK
         script: |
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
-      - name: Rename debug APK artifact
+      - name: Rename debug APK artifact and verify signature
         script: |
-          VERSION="${VITE_APP_VERSION:-$(node -e 'const fs=require("fs"); const g=fs.readFileSync("android/app/build.gradle","utf8"); const m=g.match(/versionName\s+"([^"]+)"/); if(!m) process.exit(1); process.stdout.write(m[1]);')}"
+          VERSION_INFO=$(node -e '
+            const fs = require("fs");
+            const g = fs.readFileSync("android/app/build.gradle", "utf8");
+            const vn = g.match(/versionName\s+"([^"]+)"/);
+            const vc = g.match(/versionCode\s+(\d+)/);
+            if (!vn || !vc) process.exit(1);
+            process.stdout.write(`${vn[1]}|${vc[1]}`);
+          ')
+          VERSION="${VITE_APP_VERSION:-${VERSION_INFO%%|*}}"
+          VERSION_CODE="${VERSION_INFO##*|}"
           SRC_APK="android/app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -f "$SRC_APK" ]; then
             SRC_APK="$(find android/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)"
@@ -69,6 +100,18 @@ workflows:
           fi
           DEST_APK="android/app/build/outputs/apk/debug/Siddhivinayak-Agri-Consultancy-v${VERSION}.apk"
           mv "$SRC_APK" "$DEST_APK"
+          echo "=========================================="
+          echo "APK File: $DEST_APK"
+          echo "versionName: $VERSION | versionCode: $VERSION_CODE"
+          echo "Signing Certificate Fingerprint:"
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          APKSIGNER="$(ls -d "$SDK_DIR"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$DEST_APK"
+          else
+            keytool -printcert -jarfile "$DEST_APK"
+          fi
+          echo "=========================================="
           ls -lh "$DEST_APK"
     artifacts:
       - android/app/build/outputs/apk/debug/Siddhivinayak-Agri-Consultancy-v*.apk

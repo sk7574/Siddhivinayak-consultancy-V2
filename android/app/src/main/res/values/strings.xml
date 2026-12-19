@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Siddhivinayak Consultancy</string>
-    <string name="title_activity_main">Siddhivinayak Consultancy</string>
+    <string name="app_name">Siddhivinayak Agri Consultancy</string>
+    <string name="title_activity_main">Siddhivinayak Agri</string>
     <string name="package_name">com.siddhivinayak.agriconsultancy</string>
     <string name="custom_url_scheme">com.siddhivinayak.agriconsultancy</string>
 </resources>

@@ -48,7 +48,7 @@ export default defineConfig(() => {
         manifest: {
           id: '/',
           name: 'Siddhivinayak Agri Consultancy',
-          short_name: 'Siddhi Agri',
+          short_name: 'Siddhivinayak Agri',
           description: 'Pomegranate spray, drip, and basal dose schedule maker for Siddhivinayak Agri Consultancy.',
           theme_color: '#5C0A1E',
           background_color: '#FFF8EC',

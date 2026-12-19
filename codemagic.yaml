@@ -56,8 +56,22 @@ workflows:
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+      - name: Rename debug APK artifact
+        script: |
+          VERSION="${VITE_APP_VERSION:-$(node -e 'const fs=require("fs"); const g=fs.readFileSync("android/app/build.gradle","utf8"); const m=g.match(/versionName\s+"([^"]+)"/); if(!m) process.exit(1); process.stdout.write(m[1]);')}"
+          SRC_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$SRC_APK" ]; then
+            SRC_APK="$(find android/app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)"
+          fi
+          if [ -z "$SRC_APK" ] || [ ! -f "$SRC_APK" ]; then
+            echo "Debug APK not found in android/app/build/outputs/apk/debug" >&2
+            exit 1
+          fi
+          DEST_APK="android/app/build/outputs/apk/debug/Siddhivinayak-Agri-Consultancy-v${VERSION}.apk"
+          mv "$SRC_APK" "$DEST_APK"
+          ls -lh "$DEST_APK"
     artifacts:
-      - android/app/build/outputs/apk/debug/*.apk
+      - android/app/build/outputs/apk/debug/Siddhivinayak-Agri-Consultancy-v*.apk
   android-release-apk:
     name: android-release-apk
     instance_type: mac_mini_m2

@@ -5,8 +5,30 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+function resolveBuildAppVersion(): string {
+  const fromEnv = process.env.VITE_APP_VERSION?.trim();
+  if (fromEnv) {
+    return fromEnv;
+  }
+  try {
+    const pkgRaw = fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8');
+    const pkg = JSON.parse(pkgRaw) as {version?: string};
+    const match = pkg.version?.match(/^(\d+)\.(\d+)/);
+    if (match) {
+      return `${match[1]}.${match[2]}`;
+    }
+  } catch {
+    // Fallback below if package.json cannot be read
+  }
+  return '1.0';
+}
+
 export default defineConfig(() => {
+  const appVersion = resolveBuildAppVersion();
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),

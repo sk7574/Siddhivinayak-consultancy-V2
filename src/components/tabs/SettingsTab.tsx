@@ -1,5 +1,6 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {LogOut, Shield, Smartphone} from 'lucide-react';
+import {getFallbackAppVersion, resolveAppVersion} from '../../utils/appVersion';
 import {PWAInstallButton} from '../PWAInstallButton';
 import {BackupManager} from '../settings/BackupManager';
 import {ScheduleFontSettingCard} from '../settings/ScheduleFontSettingCard';
@@ -17,6 +18,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onAccountSynced,
 }) => {
   const [templateSyncKey, setTemplateSyncKey] = useState(0);
+  const [appVersion, setAppVersion] = useState<string>(() => getFallbackAppVersion());
+
+  useEffect(() => {
+    let active = true;
+    void resolveAppVersion().then((resolved) => {
+      if (active) {
+        setAppVersion(resolved);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleBackupRestored = (restoredUsername: string | null) => {
     setTemplateSyncKey((prev) => prev + 1);
@@ -73,6 +87,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           <PWAInstallButton />
         </div>
       </section>
+
+      <p
+        data-testid="app-version-label"
+        className="pt-1 pb-2 text-center text-xs font-medium text-[#2B2118]/60"
+      >
+        Version {appVersion}
+      </p>
     </div>
   );
 };

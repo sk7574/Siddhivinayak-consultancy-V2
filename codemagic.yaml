@@ -10,6 +10,41 @@ workflows:
       - name: Install dependencies
         script: |
           npm install --legacy-peer-deps
+      - name: Calculate and apply app version
+        script: |
+          node -e '
+            const fs = require("fs");
+            const rawBuild = Number.parseInt(process.env.BUILD_NUMBER || "1", 10);
+            const buildNum = Number.isFinite(rawBuild) && rawBuild > 0 ? rawBuild : 1;
+            const BASE_VERSION_TENTHS = 10; // Baseline 1.0 (= 10 tenths)
+            const BUILD_NUMBER_OFFSET = 0;  // Next build (BUILD_NUMBER=1) -> 10 + 1 = 11 -> 1.1
+            const VERSION_CODE_OFFSET = 10; // Strictly higher than current versionCode 2 (10 + 1 = 11)
+            const step = Math.max(1, buildNum + BUILD_NUMBER_OFFSET);
+            const totalTenths = BASE_VERSION_TENTHS + step;
+            const versionName = `${Math.floor(totalTenths / 10)}.${totalTenths % 10}`;
+            const versionCode = VERSION_CODE_OFFSET + step;
+
+            const gradlePath = "android/app/build.gradle";
+            const originalGradle = fs.readFileSync(gradlePath, "utf8");
+            if (!/versionCode\s+\d+/.test(originalGradle) || !/versionName\s+"[^"]+"/.test(originalGradle)) {
+              throw new Error("Could not locate versionCode/versionName in android/app/build.gradle");
+            }
+            const updatedGradle = originalGradle
+              .replace(/versionCode\s+\d+/, `versionCode ${versionCode}`)
+              .replace(/versionName\s+"[^"]+"/, `versionName "${versionName}"`);
+            fs.writeFileSync(gradlePath, updatedGradle, "utf8");
+
+            const pkgPath = "package.json";
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+            pkg.version = `${versionName}.0`;
+            fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
+
+            if (process.env.CM_ENV) {
+              fs.appendFileSync(process.env.CM_ENV, `VITE_APP_VERSION=${versionName}\n`);
+            }
+
+            console.log(`Building version ${versionName} (code ${versionCode})`);
+          '
       - name: Build web app
         script: |
           npm run build
@@ -36,6 +71,41 @@ workflows:
       - name: Install dependencies
         script: |
           npm install --legacy-peer-deps
+      - name: Calculate and apply app version
+        script: |
+          node -e '
+            const fs = require("fs");
+            const rawBuild = Number.parseInt(process.env.BUILD_NUMBER || "1", 10);
+            const buildNum = Number.isFinite(rawBuild) && rawBuild > 0 ? rawBuild : 1;
+            const BASE_VERSION_TENTHS = 10; // Baseline 1.0 (= 10 tenths)
+            const BUILD_NUMBER_OFFSET = 0;  // Next build (BUILD_NUMBER=1) -> 10 + 1 = 11 -> 1.1
+            const VERSION_CODE_OFFSET = 10; // Strictly higher than current versionCode 2 (10 + 1 = 11)
+            const step = Math.max(1, buildNum + BUILD_NUMBER_OFFSET);
+            const totalTenths = BASE_VERSION_TENTHS + step;
+            const versionName = `${Math.floor(totalTenths / 10)}.${totalTenths % 10}`;
+            const versionCode = VERSION_CODE_OFFSET + step;
+
+            const gradlePath = "android/app/build.gradle";
+            const originalGradle = fs.readFileSync(gradlePath, "utf8");
+            if (!/versionCode\s+\d+/.test(originalGradle) || !/versionName\s+"[^"]+"/.test(originalGradle)) {
+              throw new Error("Could not locate versionCode/versionName in android/app/build.gradle");
+            }
+            const updatedGradle = originalGradle
+              .replace(/versionCode\s+\d+/, `versionCode ${versionCode}`)
+              .replace(/versionName\s+"[^"]+"/, `versionName "${versionName}"`);
+            fs.writeFileSync(gradlePath, updatedGradle, "utf8");
+
+            const pkgPath = "package.json";
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+            pkg.version = `${versionName}.0`;
+            fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", "utf8");
+
+            if (process.env.CM_ENV) {
+              fs.appendFileSync(process.env.CM_ENV, `VITE_APP_VERSION=${versionName}\n`);
+            }
+
+            console.log(`Building version ${versionName} (code ${versionCode})`);
+          '
       - name: Build web app
         script: |
           npm run build

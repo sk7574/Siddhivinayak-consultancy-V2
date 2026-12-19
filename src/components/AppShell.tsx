@@ -1,9 +1,10 @@
-import React, {useState} from 'react';
+import React, {useLayoutEffect, useRef, useState} from 'react';
 import {CalendarPlus, History, Home, Package, Settings, WifiOff} from 'lucide-react';
 import {useBackNavigationLayer} from '../hooks/useBackNavigationLayer';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
 import {MAIN_TABS, type MainTab} from '../types/navigation';
 import type {ProductImportCategory} from '../utils/productImportLogic';
+import {scrollElementAndWindowToTop} from '../utils/scrollTop';
 import {HistoryTab} from './tabs/HistoryTab';
 import {HomeTab} from './tabs/HomeTab';
 import type {ImportLandingState} from './products/SavedCatalogSection';
@@ -40,6 +41,8 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
   const [importLanding, setImportLanding] = useState<ImportLandingState | null>(null);
+  const [tabScrollSignal, setTabScrollSignal] = useState(0);
+  const mainRef = useRef<HTMLElement | null>(null);
   const isOnline = useOnlineStatus();
 
   const handleTabSelect = (tab: MainTab) => {
@@ -47,7 +50,13 @@ export const AppShell: React.FC<AppShellProps> = ({
       setImportLanding(null);
     }
     setActiveTab(tab);
+    setTabScrollSignal((prev) => prev + 1);
   };
+
+  useLayoutEffect(() => {
+    if (tabScrollSignal === 0) return;
+    scrollElementAndWindowToTop(mainRef.current);
+  }, [tabScrollSignal]);
 
   useBackNavigationLayer(activeTab !== 'home', () => handleTabSelect('home'));
 
@@ -117,7 +126,10 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-5xl flex-1 py-4 md:py-6 main-pb-safe md:pb-10 px-safe-only">
+        <main
+          ref={mainRef}
+          className="mx-auto w-full max-w-5xl flex-1 py-4 md:py-6 main-pb-safe md:pb-10 px-safe-only"
+        >
           {!isOnline && (
             <div
               role="status"

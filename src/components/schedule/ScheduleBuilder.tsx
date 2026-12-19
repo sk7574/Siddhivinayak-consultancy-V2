@@ -5,7 +5,6 @@ import {
   CalendarPlus,
   Check,
   Droplets,
-  Eye,
   Layers,
   RotateCcw,
   Sprout,
@@ -14,6 +13,7 @@ import {
 } from 'lucide-react';
 import {useBackNavigationLayer} from '../../hooks/useBackNavigationLayer';
 import {DoseWarningDialog} from './DoseWarningDialog';
+import {FloatingScheduleActions} from './FloatingScheduleActions';
 import {RoyalProductPicker} from './RoyalProductPicker';
 import {ScheduleA4Preview} from './ScheduleA4Preview';
 import {
@@ -463,7 +463,7 @@ export const ScheduleBuilder: React.FC = () => {
             onDeleteSection={handleDeleteSection}
           />
         ) : (
-          <>
+          <div className="space-y-3 pb-36 md:pb-36">
             {/* Farmer Details & Category Selection Card */}
             <section
               aria-labelledby="schedule-farmer-heading"
@@ -1003,67 +1003,11 @@ export const ScheduleBuilder: React.FC = () => {
               </>
             )}
 
-            {/* Schedule Summary & Preview Action */}
-            <section className="rounded-2xl border border-[#E8D5A3] bg-[#FFFFFF] p-5 sm:p-6 shadow-sm">
-              {validationError && (
-                <div
-                  role="alert"
-                  className="mb-4 flex items-start gap-2 rounded-xl border-2 border-[#5C0A1E]/40 bg-[#5C0A1E]/10 px-4 py-3 text-sm font-semibold text-[#5C0A1E]"
-                >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>{validationError}</span>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <p className="text-sm font-bold text-[#5C0A1E]">
-                    Schedule Summary:{' '}
-                    <span className="font-normal text-[#2B2118]">
-                      {draft.farmerName.trim() || 'Farmer name not entered'}
-                      {effectiveSections.length > 0
-                        ? ` · ${effectiveSections
-                            .map((sec) => {
-                              const items = sec.dates.reduce(
-                                (sum, d) => sum + getDateBlockChannelItems(d, sec.category).length,
-                                0
-                              );
-                              return `${getScheduleCategoryLabel(sec.category)} (${sec.dates.length}d · ${items}p)`;
-                            })
-                            .join(', ')}`
-                        : ' · No category selected'}
-                    </span>
-                  </p>
-                  <p className="text-xs text-[#2B2118]/70">
-                    Saved sections and farmer name stay preserved across tabs until you press New
-                    Schedule / Clear All.
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    data-testid="new-schedule-clear-all-button"
-                    onClick={() => setConfirmClearAll(true)}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#5C0A1E]/30 bg-[#FFF8EC] px-4 py-2 text-xs font-semibold text-[#5C0A1E] hover:bg-[#5C0A1E] hover:text-[#FFF8EC] transition-colors shrink-0"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 shrink-0" />
-                    <span>New Schedule / Clear All</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="preview-a4-button"
-                    onClick={handleOpenPreview}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#5C0A1E] px-5 py-2.5 text-sm font-semibold text-[#FFF8EC] shadow-sm hover:bg-[#5C0A1E]/90 transition-colors shrink-0"
-                  >
-                    <Eye className="h-4 w-4 shrink-0" />
-                    <span>Preview A4 Schedule</span>
-                  </button>
-                </div>
-              </div>
-            </section>
-          </>
+            <FloatingScheduleActions
+              onClearAll={() => setConfirmClearAll(true)}
+              onPreview={handleOpenPreview}
+            />
+          </div>
         )}
       </div>
 

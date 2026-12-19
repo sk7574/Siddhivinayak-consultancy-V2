@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_SAVED_LIST_LIMIT,
   DOSE_BASIS_BY_CATEGORY,
   DOSE_VALUE_ERROR_MESSAGE,
   applyRecordUpdate,
@@ -11,6 +12,7 @@ import {
   getDoseBasisMeta,
   partitionProductsByCategory,
   removeRecordById,
+  sliceCatalogForDisplay,
   validateProductInput,
   type ProductRecord,
 } from './productLogic';
@@ -433,3 +435,61 @@ test('DOSE_BASIS_BY_CATEGORY and getDoseBasisMeta provide consistent labels acro
   assert.equal(getDoseBasisMeta(null), null);
 });
 
+test('sliceCatalogForDisplay shows all items with no toggle when count <= 5, and caps at 5 until expanded', () => {
+  const makeItems = (count: number): ProductRecord[] =>
+    Array.from({length: count}, (_, idx) => ({
+      id: `item_${idx + 1}`,
+      name: `Product ${idx + 1}`,
+      doseValue: 100 + idx,
+      formulation: 'Powder',
+      information: '',
+      category: 'Spray',
+      createdAt: 1000 - idx,
+      updatedAt: 1000 - idx,
+    }));
+
+  assert.equal(DEFAULT_SAVED_LIST_LIMIT, 5);
+
+  const emptySlice = sliceCatalogForDisplay([], false);
+  assert.deepEqual(emptySlice, {
+    visibleItems: [],
+    totalCount: 0,
+    canToggle: false,
+    isExpanded: false,
+  });
+
+  const fiveItems = makeItems(5);
+  const exactFiveCollapsed = sliceCatalogForDisplay(fiveItems, false);
+  assert.equal(exactFiveCollapsed.visibleItems.length, 5);
+  assert.equal(exactFiveCollapsed.totalCount, 5);
+  assert.equal(exactFiveCollapsed.canToggle, false);
+  assert.equal(exactFiveCollapsed.isExpanded, false);
+
+  // Even if expanded flag is true, <= 5 items never shows toggle
+  const exactFiveExpanded = sliceCatalogForDisplay(fiveItems, true);
+  assert.equal(exactFiveExpanded.canToggle, false);
+  assert.equal(exactFiveExpanded.isExpanded, false);
+
+  const sixItems = makeItems(6);
+  const collapsedSix = sliceCatalogForDisplay(sixItems, false);
+  assert.equal(collapsedSix.totalCount, 6);
+  assert.equal(collapsedSix.canToggle, true);
+  assert.equal(collapsedSix.isExpanded, false);
+  assert.deepEqual(
+    collapsedSix.visibleItems.map((i) => i.id),
+    ['item_1', 'item_2', 'item_3', 'item_4', 'item_5']
+  );
+
+  const expandedSix = sliceCatalogForDisplay(sixItems, true);
+  assert.equal(expandedSix.totalCount, 6);
+  assert.equal(expandedSix.canToggle, true);
+  assert.equal(expandedSix.isExpanded, true);
+  assert.deepEqual(
+    expandedSix.visibleItems.map((i) => i.id),
+    ['item_1', 'item_2', 'item_3', 'item_4', 'item_5', 'item_6']
+  );
+
+  const largeItems = makeItems(523);
+  assert.equal(sliceCatalogForDisplay(largeItems, false).visibleItems.length, 5);
+  assert.equal(sliceCatalogForDisplay(largeItems, true).visibleItems.length, 523);
+});

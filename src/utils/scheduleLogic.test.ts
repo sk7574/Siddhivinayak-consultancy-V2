@@ -6,6 +6,7 @@ import {
   addNextDateBlock,
   addProductToDateBlock,
   DUPLICATE_PRODUCT_WARNING_MESSAGE,
+  MISSING_DATE_BEFORE_PREVIEW_MESSAGE,
   buildDuplicateDateWarningMessage,
   buildHistoryCategoryMetadata,
   clearAndSwitchScheduleCategory,
@@ -126,7 +127,7 @@ test('strict category filtering isolates Spray, Drip, and Basal Dose completely 
   assert.equal(formatPickerProductLabel(SAMPLE_SPRAY_POWDER), 'Mancozeb 75% WP - 500 GM');
 });
 
-test('validateScheduleBeforePreview requires both farmerName and category', () => {
+test('validateScheduleBeforePreview requires farmerName, category, and selected date', () => {
   let draft = createInitialScheduleDraft('date_1');
   assert.equal(validateScheduleBeforePreview(draft).ok, false);
 
@@ -137,7 +138,77 @@ test('validateScheduleBeforePreview requires both farmerName and category', () =
   assert.equal(validateScheduleBeforePreview(draft).ok, false);
 
   draft = {...draft, farmerName: 'Ramesh Patil'};
+  const missingDateCheck = validateScheduleBeforePreview(draft);
+  assert.equal(missingDateCheck.ok, false);
+  if (!missingDateCheck.ok) {
+    assert.equal(missingDateCheck.field, 'date');
+    assert.equal(missingDateCheck.error, MISSING_DATE_BEFORE_PREVIEW_MESSAGE);
+    assert.equal(missingDateCheck.missingDateCategory, 'spray');
+    assert.equal(missingDateCheck.missingDateId, 'date_1');
+  }
+
+  draft = updateDateBlockText(draft, 'date_1', '18 Dec 2026');
   assert.equal(validateScheduleBeforePreview(draft).ok, true);
+});
+
+test('validateScheduleBeforePreview blocks old drafts without dates and multi-date blocks with products missing a date', () => {
+  // New schedule starts with empty date
+  const freshDraft = createInitialScheduleDraft('d_fresh', 'spray');
+  assert.equal(freshDraft.dates[0].dateText, '');
+
+  // Saved draft with products and no date saved (category: null) -> blocked
+  let savedNoDateDraft = createInitialScheduleDraft('d_old', 'spray');
+  savedNoDateDraft.farmerName = 'Ganesh Patil';
+  savedNoDateDraft = addProductToDateBlock(
+    savedNoDateDraft,
+    'd_old',
+    'spray',
+    SAMPLE_SPRAY_POWDER,
+    'l_old'
+  );
+  savedNoDateDraft = commitCurrentCategoryToDraft(savedNoDateDraft);
+  savedNoDateDraft = {...savedNoDateDraft, category: null};
+
+  const oldDraftCheck = validateScheduleBeforePreview(savedNoDateDraft);
+  assert.equal(oldDraftCheck.ok, false);
+  if (!oldDraftCheck.ok) {
+    assert.equal(oldDraftCheck.field, 'date');
+    assert.equal(oldDraftCheck.error, MISSING_DATE_BEFORE_PREVIEW_MESSAGE);
+    assert.equal(oldDraftCheck.missingDateCategory, 'spray');
+    assert.equal(oldDraftCheck.missingDateId, 'd_old');
+  }
+
+  // Multi-date: Date 1 has date & product, Date 2 has product without date -> blocked on Date 2
+  let multiDate = createInitialScheduleDraft('d1', 'spray');
+  multiDate.farmerName = 'Suresh Kale';
+  multiDate = updateDateBlockText(multiDate, 'd1', '18 Dec 2026');
+  multiDate = addProductToDateBlock(multiDate, 'd1', 'spray', SAMPLE_SPRAY_POWDER, 'l1');
+  multiDate = addNextDateBlock(multiDate, 'd2');
+  multiDate = addProductToDateBlock(multiDate, 'd2', 'spray', SAMPLE_SPRAY_POWDER, 'l2');
+
+  const multiCheck = validateScheduleBeforePreview(multiDate);
+  assert.equal(multiCheck.ok, false);
+  if (!multiCheck.ok) {
+    assert.equal(multiCheck.field, 'date');
+    assert.equal(multiCheck.missingDateId, 'd2');
+  }
+
+  // Multi-category: Spray saved with date, switched to untouched Drip -> allowed to preview Spray
+  let multiCat = createInitialScheduleDraft('ds1', 'spray');
+  multiCat.farmerName = 'Mahesh Kale';
+  multiCat = updateDateBlockText(multiCat, 'ds1', '19 Dec 2026');
+  multiCat = addProductToDateBlock(multiCat, 'ds1', 'spray', SAMPLE_SPRAY_POWDER, 'ls1');
+  multiCat = saveAndSwitchScheduleCategory(multiCat, 'drip', 'dd1');
+  assert.equal(validateScheduleBeforePreview(multiCat).ok, true);
+
+  // Add Drip product without Drip date -> blocked on dd1
+  multiCat = addProductToDateBlock(multiCat, 'dd1', 'drip', SAMPLE_DRIP_LIQUID, 'ld1');
+  const dripCheck = validateScheduleBeforePreview(multiCat);
+  assert.equal(dripCheck.ok, false);
+  if (!dripCheck.ok) {
+    assert.equal(dripCheck.missingDateCategory, 'drip');
+    assert.equal(dripCheck.missingDateId, 'dd1');
+  }
 });
 
 test('switching category detects progress and clears previous category selections completely', () => {

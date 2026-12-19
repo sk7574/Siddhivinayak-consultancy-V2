@@ -26,9 +26,15 @@ import {
   touchCatalogItemsLastUsed,
 } from '../../db/storage';
 import {formatSmartDose, getDoseBasisMeta, type ProductRecord} from '../../utils/productLogic';
-import {formatScheduleSaveToast, showSuccessToast} from '../../utils/toast';
+import {
+  dismissActiveToast,
+  formatScheduleSaveToast,
+  showErrorToast,
+  showSuccessToast,
+} from '../../utils/toast';
 import {
   DUPLICATE_PRODUCT_WARNING_MESSAGE,
+  MISSING_DATE_BEFORE_PREVIEW_MESSAGE,
   addNextDateBlock,
   addProductToDateBlock,
   buildDuplicateDateWarningMessage,
@@ -173,6 +179,7 @@ export const ScheduleBuilder: React.FC = () => {
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [highlightedDateId, setHighlightedDateId] = useState<string | null>(null);
   const [doseWarnings, setDoseWarnings] = useState<ScheduleDoseIssue[]>([]);
   const [duplicateDateWarning, setDuplicateDateWarning] = useState<string | null>(null);
   const [duplicateProductWarning, setDuplicateProductWarning] = useState<string | null>(null);
@@ -180,6 +187,7 @@ export const ScheduleBuilder: React.FC = () => {
   const [pendingSectionDelete, setPendingSectionDelete] = useState<ScheduleCategory | null>(null);
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const editStartDateRef = useRef<Record<string, string>>({});
+  const dateFieldRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   useBackNavigationLayer(mode === 'preview', () => setMode('edit'));
   useBackNavigationLayer(pendingCategorySwitch !== null, () => setPendingCategorySwitch(null));
@@ -231,6 +239,7 @@ export const ScheduleBuilder: React.FC = () => {
 
   const handleCategoryClick = (nextCategory: ScheduleCategory) => {
     setValidationError(null);
+    setHighlightedDateId(null);
     if (draft.category === nextCategory) return;
 
     if (draft.category !== null && hasUnsavedCategoryProgress(draft)) {
@@ -258,6 +267,7 @@ export const ScheduleBuilder: React.FC = () => {
     setDraft((prev) => saveAndSwitchScheduleCategory(prev, pendingCategorySwitch, nextId('date')));
     setPendingCategorySwitch(null);
     setValidationError(null);
+    setHighlightedDateId(null);
     showSuccessToast(formatScheduleSaveToast(savedCategoryLabel));
   };
 
@@ -266,6 +276,7 @@ export const ScheduleBuilder: React.FC = () => {
     setDraft((prev) => clearAndSwitchScheduleCategory(prev, pendingCategorySwitch, nextId('date')));
     setPendingCategorySwitch(null);
     setValidationError(null);
+    setHighlightedDateId(null);
   };
 
   const handleCommitCurrentCategory = (): ScheduleDraft => {
@@ -278,12 +289,29 @@ export const ScheduleBuilder: React.FC = () => {
   const handleDeleteSection = (category: ScheduleCategory) => {
     setDraft((prev) => deleteSavedCategoryFromDraft(prev, category, nextId('date')));
     setValidationError(null);
+    setHighlightedDateId(null);
   };
 
   const confirmDeleteSectionAction = () => {
     if (!pendingSectionDelete) return;
     handleDeleteSection(pendingSectionDelete);
     setPendingSectionDelete(null);
+  };
+
+  const scrollToDateField = (dateId: string) => {
+    requestAnimationFrame(() => {
+      const container = dateFieldRefs.current[dateId];
+      if (!container) return;
+      const headerEl = document.querySelector<HTMLElement>('[data-testid="app-header"]');
+      const headerHeight = headerEl ? headerEl.getBoundingClientRect().height : 56;
+      const rect = container.getBoundingClientRect();
+      const viewportHeight = window.innerHeight || 0;
+      const isVisible = rect.top >= headerHeight + 12 && rect.bottom <= viewportHeight - 72;
+      if (!isVisible) {
+        container.scrollIntoView({behavior: 'smooth', block: 'center'});
+      }
+      container.querySelector<HTMLInputElement>('input[type="text"]')?.focus({preventScroll: true});
+    });
   };
 
   const handleOpenPreview = () => {
@@ -301,10 +329,31 @@ export const ScheduleBuilder: React.FC = () => {
     const check = validateScheduleBeforePreview(draft);
     if (!check.ok) {
       setValidationError(check.error);
+      if (check.field === 'date' && check.missingDateId) {
+        if (check.missingDateCategory && draft.category !== check.missingDateCategory) {
+          if (draft.category === null || !hasUnsavedCategoryProgress(draft)) {
+            setDraft((prev) =>
+              switchScheduleCategoryDirect(prev, check.missingDateCategory!, nextId('date'))
+            );
+          } else {
+            setDraft((prev) =>
+              saveAndSwitchScheduleCategory(prev, check.missingDateCategory!, nextId('date'))
+            );
+          }
+        }
+        setHighlightedDateId(check.missingDateId);
+        showErrorToast(check.error);
+        scrollToDateField(check.missingDateId);
+      } else {
+        setHighlightedDateId(null);
+        showErrorToast(check.error);
+      }
       setMode('edit');
       return;
     }
+    dismissActiveToast();
     setValidationError(null);
+    setHighlightedDateId(null);
     setMode('preview');
   };
 
@@ -353,6 +402,7 @@ export const ScheduleBuilder: React.FC = () => {
     clearActiveScheduleDraft();
     setDraft(createInitialScheduleDraft(nextId('date'), null));
     setValidationError(null);
+    setHighlightedDateId(null);
     setConfirmClearAll(false);
   };
 
@@ -671,6 +721,8 @@ export const ScheduleBuilder: React.FC = () => {
                       ? 'No basal doses selected for this date yet.'
                       : 'No drip products selected for this date yet.';
 
+                  const isDateHighlighted = highlightedDateId === dateBlock.id;
+
                   return (
                     <section
                       key={dateBlock.id}
@@ -688,7 +740,15 @@ export const ScheduleBuilder: React.FC = () => {
                         {draft.dates.length > 1 && (
                           <button
                             type="button"
-                            onClick={() => setDraft((prev) => removeDateBlock(prev, dateBlock.id))}
+                            onClick={() => {
+                              setDraft((prev) => removeDateBlock(prev, dateBlock.id));
+                              if (highlightedDateId === dateBlock.id) {
+                                setHighlightedDateId(null);
+                                if (validationError === MISSING_DATE_BEFORE_PREVIEW_MESSAGE) {
+                                  setValidationError(null);
+                                }
+                              }
+                            }}
                             className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#5C0A1E]/25 bg-[#FFF8EC] px-3 py-1.5 text-xs font-semibold text-[#5C0A1E] hover:bg-[#5C0A1E] hover:text-[#FFF8EC] transition-colors"
                           >
                             <Trash2 className="h-3.5 w-3.5 shrink-0" />
@@ -698,10 +758,21 @@ export const ScheduleBuilder: React.FC = () => {
                       </div>
 
                       {/* Single Date Box: Manual Input + Inline Calendar Icon */}
-                      <div className="mt-4">
+                      <div
+                        ref={(el) => {
+                          if (el) {
+                            dateFieldRefs.current[dateBlock.id] = el;
+                          } else {
+                            delete dateFieldRefs.current[dateBlock.id];
+                          }
+                        }}
+                        className="mt-4"
+                      >
                         <label
                           htmlFor={`date-text-${dateBlock.id}`}
-                          className="block text-sm font-semibold text-[#2B2118]"
+                          className={`block text-sm font-semibold ${
+                            isDateHighlighted ? 'text-red-700' : 'text-[#2B2118]'
+                          }`}
                         >
                           Schedule Date (type manually or tap calendar icon)
                         </label>
@@ -710,6 +781,8 @@ export const ScheduleBuilder: React.FC = () => {
                             id={`date-text-${dateBlock.id}`}
                             type="text"
                             value={dateBlock.dateText}
+                            aria-invalid={isDateHighlighted || undefined}
+                            data-date-invalid={isDateHighlighted ? 'true' : undefined}
                             onFocus={() => {
                               editStartDateRef.current[dateBlock.id] = dateBlock.dateText;
                             }}
@@ -738,6 +811,13 @@ export const ScheduleBuilder: React.FC = () => {
                               setDraft((prev) =>
                                 updateDateBlockText(prev, dateBlock.id, rawVal)
                               );
+                              if (rawVal.trim().length > 0 && highlightedDateId === dateBlock.id) {
+                                setHighlightedDateId(null);
+                                if (validationError === MISSING_DATE_BEFORE_PREVIEW_MESSAGE) {
+                                  setValidationError(null);
+                                  dismissActiveToast();
+                                }
+                              }
                             }}
                             onBlur={(e) => {
                               const formatted = normalizeScheduleDateDisplay(e.target.value);
@@ -766,7 +846,11 @@ export const ScheduleBuilder: React.FC = () => {
                               }
                             }}
                             placeholder="e.g. 18 Dec 2026"
-                            className="min-h-[46px] w-full rounded-xl border border-[#E8D5A3] bg-[#FFF8EC] py-2.5 pl-4 pr-12 text-sm text-[#2B2118] placeholder:text-[#2B2118]/45 focus:border-[#5C0A1E] focus:outline-none"
+                            className={`min-h-[46px] w-full rounded-xl border py-2.5 pl-4 pr-12 text-sm text-[#2B2118] placeholder:text-[#2B2118]/45 focus:outline-none transition-colors ${
+                              isDateHighlighted
+                                ? 'border-red-600 bg-red-50/70 ring-2 ring-red-500/35 focus:border-red-600'
+                                : 'border-[#E8D5A3] bg-[#FFF8EC] focus:border-[#5C0A1E]'
+                            }`}
                           />
                           <div
                             className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-[#5C0A1E] transition-colors hover:bg-[#E8D5A3]/45"
@@ -795,12 +879,29 @@ export const ScheduleBuilder: React.FC = () => {
                                   setDraft((prev) =>
                                     updateDateBlockText(prev, dateBlock.id, formatted)
                                   );
+                                  if (highlightedDateId === dateBlock.id) {
+                                    setHighlightedDateId(null);
+                                    if (validationError === MISSING_DATE_BEFORE_PREVIEW_MESSAGE) {
+                                      setValidationError(null);
+                                      dismissActiveToast();
+                                    }
+                                  }
                                 }
                               }}
                               className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                             />
                           </div>
                         </div>
+                        {isDateHighlighted && (
+                          <p
+                            role="alert"
+                            data-testid={`date-required-error-${dateBlock.id}`}
+                            className="mt-1.5 flex items-center gap-1.5 text-xs font-semibold text-red-700"
+                          >
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                            <span>{MISSING_DATE_BEFORE_PREVIEW_MESSAGE}</span>
+                          </p>
+                        )}
                       </div>
 
                       {/* Single Selected Category Section Only */}

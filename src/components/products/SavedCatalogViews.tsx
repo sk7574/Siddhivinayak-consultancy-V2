@@ -1,8 +1,9 @@
-import React from 'react';
+import React, {useMemo, useState} from 'react';
 import {AlertTriangle, Droplets, Package, Sprout} from 'lucide-react';
 import {
   filterAndSortCatalog,
   partitionProductsByCategory,
+  sliceCatalogForDisplay,
   type ProductCategory,
   type ProductRecord,
   type ProductSortFilter,
@@ -22,6 +23,8 @@ interface SavedProductsViewProps {
   onDelete: (item: ProductRecord) => void;
   selectedCategory?: ProductCategory;
   embedded?: boolean;
+  isExpanded?: boolean;
+  onToggleExpanded?: () => void;
 }
 
 export const SavedProductsView: React.FC<SavedProductsViewProps> = ({
@@ -36,9 +39,30 @@ export const SavedProductsView: React.FC<SavedProductsViewProps> = ({
   onDelete,
   selectedCategory,
   embedded = false,
+  isExpanded: controlledExpanded,
+  onToggleExpanded,
 }) => {
-  const filteredItems = filterAndSortCatalog(items, searchQuery, sortBy);
-  const {spray, drip, uncategorized} = partitionProductsByCategory(filteredItems);
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(false);
+  const isExpanded = controlledExpanded ?? uncontrolledExpanded;
+  const handleToggleExpanded =
+    onToggleExpanded ?? (() => setUncontrolledExpanded((prev) => !prev));
+
+  const filteredItems = useMemo(
+    () => filterAndSortCatalog(items, searchQuery, sortBy),
+    [items, searchQuery, sortBy]
+  );
+  const {spray, drip, uncategorized} = useMemo(
+    () => partitionProductsByCategory(filteredItems),
+    [filteredItems]
+  );
+  const spraySlice = useMemo(
+    () => sliceCatalogForDisplay(spray, isExpanded),
+    [spray, isExpanded]
+  );
+  const dripSlice = useMemo(
+    () => sliceCatalogForDisplay(drip, isExpanded),
+    [drip, isExpanded]
+  );
   const hasSearch = searchQuery.trim().length > 0;
   const showSpray = !selectedCategory || selectedCategory === 'Spray';
   const showDrip = !selectedCategory || selectedCategory === 'Drip';
@@ -178,21 +202,34 @@ export const SavedProductsView: React.FC<SavedProductsViewProps> = ({
                     : 'No Spray products saved yet.'}
                 </p>
               ) : (
-                <ul
-                  data-testid="spray-products-list"
-                  className="mt-2 divide-y divide-[#E8D5A3]/60"
-                >
-                  {spray.map((item) => (
-                    <CatalogItemRow
-                      key={item.id}
-                      prefix="product"
-                      item={item}
-                      doseTextColor="text-[#5C0A1E]"
-                      onEdit={onEdit}
-                      onDelete={onDelete}
-                    />
-                  ))}
-                </ul>
+                <>
+                  <ul
+                    data-testid="spray-products-list"
+                    className="mt-2 divide-y divide-[#E8D5A3]/60"
+                  >
+                    {spraySlice.visibleItems.map((item) => (
+                      <CatalogItemRow
+                        key={item.id}
+                        prefix="product"
+                        item={item}
+                        doseTextColor="text-[#5C0A1E]"
+                        onEdit={onEdit}
+                        onDelete={onDelete}
+                      />
+                    ))}
+                  </ul>
+                  {spraySlice.canToggle && (
+                    <button
+                      type="button"
+                      data-testid="spray-view-all-button"
+                      aria-expanded={spraySlice.isExpanded}
+                      onClick={handleToggleExpanded}
+                      className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[#E8D5A3] bg-[#FFF8EC] px-4 py-2.5 text-sm font-semibold text-[#5C0A1E] transition-colors hover:bg-[#E8D5A3]/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A227]"
+                    >
+                      {spraySlice.isExpanded ? 'Show Less' : `View All (${spraySlice.totalCount})`}
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -225,21 +262,34 @@ export const SavedProductsView: React.FC<SavedProductsViewProps> = ({
                     : 'No Drip products saved yet.'}
                 </p>
               ) : (
-                <ul
-                  data-testid="drip-products-list"
-                  className="mt-2 divide-y divide-[#E8D5A3]/60"
-                >
-                  {drip.map((item) => (
-                    <CatalogItemRow
-                      key={item.id}
-                      prefix="product"
-                      item={item}
-                      doseTextColor="text-[#0B3D2E]"
-                      onEdit={onEdit}
-                      onDelete={onDelete}
-                    />
-                  ))}
-                </ul>
+                <>
+                  <ul
+                    data-testid="drip-products-list"
+                    className="mt-2 divide-y divide-[#E8D5A3]/60"
+                  >
+                    {dripSlice.visibleItems.map((item) => (
+                      <CatalogItemRow
+                        key={item.id}
+                        prefix="product"
+                        item={item}
+                        doseTextColor="text-[#0B3D2E]"
+                        onEdit={onEdit}
+                        onDelete={onDelete}
+                      />
+                    ))}
+                  </ul>
+                  {dripSlice.canToggle && (
+                    <button
+                      type="button"
+                      data-testid="drip-view-all-button"
+                      aria-expanded={dripSlice.isExpanded}
+                      onClick={handleToggleExpanded}
+                      className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[#E8D5A3] bg-[#FFF8EC] px-4 py-2.5 text-sm font-semibold text-[#0B3D2E] transition-colors hover:bg-[#E8D5A3]/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A227]"
+                    >
+                      {dripSlice.isExpanded ? 'Show Less' : `View All (${dripSlice.totalCount})`}
+                    </button>
+                  )}
+                </>
               )}
             </div>
           )}
@@ -265,6 +315,8 @@ interface SavedBasalViewProps {
   onEdit: (item: ProductRecord) => void;
   onDelete: (item: ProductRecord) => void;
   embedded?: boolean;
+  isExpanded?: boolean;
+  onToggleExpanded?: () => void;
 }
 
 export const SavedBasalView: React.FC<SavedBasalViewProps> = ({
@@ -278,8 +330,22 @@ export const SavedBasalView: React.FC<SavedBasalViewProps> = ({
   onEdit,
   onDelete,
   embedded = false,
+  isExpanded: controlledExpanded,
+  onToggleExpanded,
 }) => {
-  const filteredItems = filterAndSortCatalog(items, searchQuery, sortBy);
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(false);
+  const isExpanded = controlledExpanded ?? uncontrolledExpanded;
+  const handleToggleExpanded =
+    onToggleExpanded ?? (() => setUncontrolledExpanded((prev) => !prev));
+
+  const filteredItems = useMemo(
+    () => filterAndSortCatalog(items, searchQuery, sortBy),
+    [items, searchQuery, sortBy]
+  );
+  const basalSlice = useMemo(
+    () => sliceCatalogForDisplay(filteredItems, isExpanded),
+    [filteredItems, isExpanded]
+  );
   const hasSearch = searchQuery.trim().length > 0;
 
   const wrapperTagProps = embedded
@@ -353,18 +419,31 @@ export const SavedBasalView: React.FC<SavedBasalViewProps> = ({
       )}
 
       {!loading && !loadError && filteredItems.length > 0 && (
-        <ul data-testid="basal-list" className="mt-4 divide-y divide-[#E8D5A3]/60">
-          {filteredItems.map((item) => (
-            <CatalogItemRow
-              key={item.id}
-              prefix="basal"
-              item={item}
-              doseTextColor="text-[#0B3D2E]"
-              onEdit={onEdit}
-              onDelete={onDelete}
-            />
-          ))}
-        </ul>
+        <>
+          <ul data-testid="basal-list" className="mt-4 divide-y divide-[#E8D5A3]/60">
+            {basalSlice.visibleItems.map((item) => (
+              <CatalogItemRow
+                key={item.id}
+                prefix="basal"
+                item={item}
+                doseTextColor="text-[#0B3D2E]"
+                onEdit={onEdit}
+                onDelete={onDelete}
+              />
+            ))}
+          </ul>
+          {basalSlice.canToggle && (
+            <button
+              type="button"
+              data-testid="basal-view-all-button"
+              aria-expanded={basalSlice.isExpanded}
+              onClick={handleToggleExpanded}
+              className="mt-3 inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-[#E8D5A3] bg-[#FFF8EC] px-4 py-2.5 text-sm font-semibold text-[#0B3D2E] transition-colors hover:bg-[#E8D5A3]/45 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A227]"
+            >
+              {basalSlice.isExpanded ? 'Show Less' : `View All (${basalSlice.totalCount})`}
+            </button>
+          )}
+        </>
       )}
     </>
   );

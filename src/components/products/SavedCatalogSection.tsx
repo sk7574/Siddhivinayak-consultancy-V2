@@ -1,4 +1,4 @@
-import React, {useLayoutEffect, useRef, useState} from 'react';
+import React, {useCallback, useLayoutEffect, useRef, useState} from 'react';
 import {AlertCircle, CheckCircle2, Droplets, Package, Sprout, X} from 'lucide-react';
 import {
   deleteBasalDose,
@@ -69,6 +69,7 @@ export const SavedCatalogSection: React.FC<SavedCatalogSectionProps> = ({
   onBasalDosesChanged,
 }) => {
   const sectionContainerRef = useRef<HTMLElement | null>(null);
+  const lastHandledImportTokenRef = useRef<number | null>(importLanding ? importLanding.token : null);
 
   // Default selection when Home opens: Saved Products -> Spray
   const [savedSubTab, setSavedSubTab] = useState<SavedListSubTab>(
@@ -77,6 +78,7 @@ export const SavedCatalogSection: React.FC<SavedCatalogSectionProps> = ({
   const [selectedProductCategory, setSelectedProductCategory] = useState<ProductCategory>(
     importLanding?.category === 'drip' ? 'Drip' : 'Spray'
   );
+  const [isListExpanded, setIsListExpanded] = useState<boolean>(() => Boolean(importLanding));
 
   // Saved list search & sort filters
   const [productSearch, setProductSearch] = useState('');
@@ -114,13 +116,20 @@ export const SavedCatalogSection: React.FC<SavedCatalogSectionProps> = ({
   });
 
   useLayoutEffect(() => {
-    if (!importLanding) return;
+    if (!importLanding) {
+      lastHandledImportTokenRef.current = null;
+      return;
+    }
 
-    if (importLanding.category === 'basal') {
-      setSavedSubTab('basal');
-    } else {
-      setSavedSubTab('products');
-      setSelectedProductCategory(importLanding.category === 'drip' ? 'Drip' : 'Spray');
+    if (lastHandledImportTokenRef.current !== importLanding.token) {
+      lastHandledImportTokenRef.current = importLanding.token;
+      if (importLanding.category === 'basal') {
+        setSavedSubTab('basal');
+      } else {
+        setSavedSubTab('products');
+        setSelectedProductCategory(importLanding.category === 'drip' ? 'Drip' : 'Spray');
+      }
+      setIsListExpanded(true);
     }
 
     if (loading) return;
@@ -135,7 +144,26 @@ export const SavedCatalogSection: React.FC<SavedCatalogSectionProps> = ({
     window.scrollTo({top: Math.max(0, targetTop), behavior: 'auto'});
   }, [importLanding, loading]);
 
-  const openEditModal = (kind: SavedListSubTab, item: ProductRecord) => {
+  const handleToggleListExpanded = useCallback(() => {
+    setIsListExpanded((prev) => {
+      const next = !prev;
+      if (!next) {
+        const container = sectionContainerRef.current;
+        if (container) {
+          const headerEl = document.querySelector<HTMLElement>('[data-testid="app-header"]');
+          const headerHeight = headerEl ? headerEl.getBoundingClientRect().height : 56;
+          const rect = container.getBoundingClientRect();
+          if (rect.top < headerHeight) {
+            const targetTop = rect.top + window.scrollY - headerHeight - 12;
+            window.scrollTo({top: Math.max(0, targetTop), behavior: 'auto'});
+          }
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const openEditModal = useCallback((kind: SavedListSubTab, item: ProductRecord) => {
     setEditing({kind, item});
     setEditCategory(
       kind === 'products' && (item.category === 'Spray' || item.category === 'Drip')
@@ -148,7 +176,27 @@ export const SavedCatalogSection: React.FC<SavedCatalogSectionProps> = ({
     setEditInfo(item.information);
     setEditError(null);
     setEditDoseError(null);
-  };
+  }, []);
+
+  const handleEditProduct = useCallback(
+    (item: ProductRecord) => openEditModal('products', item),
+    [openEditModal]
+  );
+
+  const handleEditBasal = useCallback(
+    (item: ProductRecord) => openEditModal('basal', item),
+    [openEditModal]
+  );
+
+  const handleDeleteProduct = useCallback((item: ProductRecord) => {
+    setDeleteError(null);
+    setDeleting({kind: 'products', item});
+  }, []);
+
+  const handleDeleteBasal = useCallback((item: ProductRecord) => {
+    setDeleteError(null);
+    setDeleting({kind: 'basal', item});
+  }, []);
 
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -321,7 +369,12 @@ export const SavedCatalogSection: React.FC<SavedCatalogSectionProps> = ({
             role="tab"
             data-testid="saved-products-subtab"
             aria-selected={savedSubTab === 'products'}
-            onClick={() => setSavedSubTab('products')}
+            onClick={() => {
+              if (savedSubTab !== 'products') {
+                setSavedSubTab('products');
+                setIsListExpanded(false);
+              }
+            }}
             className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
               savedSubTab === 'products'
                 ? 'bg-[#5C0A1E] text-[#FFF8EC]'
@@ -336,7 +389,12 @@ export const SavedCatalogSection: React.FC<SavedCatalogSectionProps> = ({
             role="tab"
             data-testid="saved-basal-subtab"
             aria-selected={savedSubTab === 'basal'}
-            onClick={() => setSavedSubTab('basal')}
+            onClick={() => {
+              if (savedSubTab !== 'basal') {
+                setSavedSubTab('basal');
+                setIsListExpanded(false);
+              }
+            }}
             className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2.5 sm:px-4 py-2.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
               savedSubTab === 'basal'
                 ? 'bg-[#0B3D2E] text-[#FFF8EC]'
@@ -361,7 +419,12 @@ export const SavedCatalogSection: React.FC<SavedCatalogSectionProps> = ({
                 type="button"
                 data-testid="saved-category-spray"
                 aria-pressed={selectedProductCategory === 'Spray'}
-                onClick={() => setSelectedProductCategory('Spray')}
+                onClick={() => {
+                  if (selectedProductCategory !== 'Spray') {
+                    setSelectedProductCategory('Spray');
+                    setIsListExpanded(false);
+                  }
+                }}
                 className={`inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition-colors ${
                   selectedProductCategory === 'Spray'
                     ? 'border-[#5C0A1E] bg-[#5C0A1E] text-[#FFF8EC] shadow-sm'
@@ -375,7 +438,12 @@ export const SavedCatalogSection: React.FC<SavedCatalogSectionProps> = ({
                 type="button"
                 data-testid="saved-category-drip"
                 aria-pressed={selectedProductCategory === 'Drip'}
-                onClick={() => setSelectedProductCategory('Drip')}
+                onClick={() => {
+                  if (selectedProductCategory !== 'Drip') {
+                    setSelectedProductCategory('Drip');
+                    setIsListExpanded(false);
+                  }
+                }}
                 className={`inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition-colors ${
                   selectedProductCategory === 'Drip'
                     ? 'border-[#0B3D2E] bg-[#0B3D2E] text-[#FFF8EC] shadow-sm'
@@ -397,11 +465,10 @@ export const SavedCatalogSection: React.FC<SavedCatalogSectionProps> = ({
               onSearchChange={setProductSearch}
               sortBy={productSort}
               onSortChange={setProductSort}
-              onEdit={(item) => openEditModal('products', item)}
-              onDelete={(item) => {
-                setDeleteError(null);
-                setDeleting({kind: 'products', item});
-              }}
+              isExpanded={isListExpanded}
+              onToggleExpanded={handleToggleListExpanded}
+              onEdit={handleEditProduct}
+              onDelete={handleDeleteProduct}
             />
           </div>
         ) : (
@@ -414,11 +481,10 @@ export const SavedCatalogSection: React.FC<SavedCatalogSectionProps> = ({
             onSearchChange={setBasalSearch}
             sortBy={basalSort}
             onSortChange={setBasalSort}
-            onEdit={(item) => openEditModal('basal', item)}
-            onDelete={(item) => {
-              setDeleteError(null);
-              setDeleting({kind: 'basal', item});
-            }}
+            isExpanded={isListExpanded}
+            onToggleExpanded={handleToggleListExpanded}
+            onEdit={handleEditBasal}
+            onDelete={handleDeleteBasal}
           />
         )}
       </section>

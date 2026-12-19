@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import {AppShell} from './components/AppShell';
 import {AuthGate} from './components/AuthGate';
+import {SplashScreen} from './components/SplashScreen';
 import {ToastHost} from './components/ToastHost';
 import {
   getSyncInitialAuthState,
@@ -9,10 +10,14 @@ import {
   type HydratedAuthState,
 } from './db/storage';
 import type {AuthSession} from './utils/authLogic';
+import {shouldShowLaunchSplash} from './utils/splashLogic';
 import {configureNativeStatusBar} from './utils/statusBar';
 
 export default function App() {
   const [auth, setAuth] = useState<HydratedAuthState>(() => getSyncInitialAuthState());
+  const [showSplash, setShowSplash] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? shouldShowLaunchSplash(window.location.search) : true
+  );
 
   useEffect(() => {
     void configureNativeStatusBar();
@@ -70,6 +75,7 @@ export default function App() {
           onAccountSynced={handleAccountSynced}
         />
       )}
+      {showSplash && <SplashScreen onFinish={() => setShowSplash(false)} />}
       <ToastHost />
     </>
   );

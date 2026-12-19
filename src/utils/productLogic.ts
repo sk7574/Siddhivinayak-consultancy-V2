@@ -276,3 +276,37 @@ export function findDuplicateCatalogItemByName(
   return null;
 }
 
+export const DEFAULT_SAVED_LIST_LIMIT = 5;
+
+export interface CollapsedCatalogSlice {
+  visibleItems: ProductRecord[];
+  totalCount: number;
+  canToggle: boolean;
+  isExpanded: boolean;
+}
+
+export function sliceCatalogForDisplay(
+  items: readonly ProductRecord[],
+  isExpanded: boolean,
+  limit: number = DEFAULT_SAVED_LIST_LIMIT
+): CollapsedCatalogSlice {
+  const safeLimit = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : DEFAULT_SAVED_LIST_LIMIT;
+  const totalCount = items.length;
+  const canToggle = totalCount > safeLimit;
+
+  if (!canToggle || isExpanded) {
+    return {
+      visibleItems: items.slice(),
+      totalCount,
+      canToggle,
+      isExpanded: canToggle ? Boolean(isExpanded) : false,
+    };
+  }
+
+  return {
+    visibleItems: items.slice(0, safeLimit),
+    totalCount,
+    canToggle: true,
+    isExpanded: false,
+  };
+}

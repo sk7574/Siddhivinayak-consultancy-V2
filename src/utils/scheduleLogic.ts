@@ -569,9 +569,58 @@ export function getScheduleZeroOrEmptyDoseIssues(
   return issues;
 }
 
+export const MISSING_DATE_BEFORE_PREVIEW_MESSAGE = 'Please select a date before preview.';
+
+export interface MissingScheduleDateInfo {
+  category: ScheduleCategory;
+  dateId: string;
+}
+
+export function findMissingScheduleDate(draft: ScheduleDraft): MissingScheduleDateInfo | null {
+  const sections = getEffectiveCategorySections(draft);
+  if (sections.length === 0) {
+    return null;
+  }
+
+  // First check any date block that has products selected but no date entered
+  for (const sec of sections) {
+    for (const block of sec.dates) {
+      if (
+        getDateBlockChannelItems(block, sec.category).length > 0 &&
+        block.dateText.trim().length === 0
+      ) {
+        return {category: sec.category, dateId: block.id};
+      }
+    }
+  }
+
+  // Also block preview if no date at all is selected across the active schedule
+  if (getAllScheduleDatesAcrossDraft(draft).length === 0) {
+    const activeSection =
+      (draft.category ? sections.find((sec) => sec.category === draft.category) : undefined) ??
+      sections[0];
+    const firstBlock = activeSection?.dates[0];
+    if (activeSection && firstBlock) {
+      return {category: activeSection.category, dateId: firstBlock.id};
+    }
+  }
+
+  return null;
+}
+
+export type SchedulePreviewValidationResult =
+  | {ok: true}
+  | {
+      ok: false;
+      error: string;
+      field?: 'farmer' | 'category' | 'date';
+      missingDateCategory?: ScheduleCategory;
+      missingDateId?: string;
+    };
+
 export function validateScheduleBeforePreview(
   draft: ScheduleDraft
-): {ok: true} | {ok: false; error: string} {
+): SchedulePreviewValidationResult {
   const hasFarmer = draft.farmerName.trim().length > 0;
   const hasCurrentCategory =
     draft.category === 'spray' || draft.category === 'basal' || draft.category === 'drip';
@@ -581,21 +630,36 @@ export function validateScheduleBeforePreview(
   if (!hasFarmer && !hasCategory) {
     return {
       ok: false,
+      field: 'farmer',
       error: 'Please enter Farmer Name and select a category (Spray, Basal Dose, or Drip) first.',
     };
   }
   if (!hasFarmer) {
     return {
       ok: false,
+      field: 'farmer',
       error: 'Please enter Farmer Name before generating A4 preview.',
     };
   }
   if (!hasCategory) {
     return {
       ok: false,
+      field: 'category',
       error: 'Please select Spray, Basal Dose, or Drip category before generating A4 preview.',
     };
   }
+
+  const missingDate = findMissingScheduleDate(draft);
+  if (missingDate) {
+    return {
+      ok: false,
+      field: 'date',
+      error: MISSING_DATE_BEFORE_PREVIEW_MESSAGE,
+      missingDateCategory: missingDate.category,
+      missingDateId: missingDate.dateId,
+    };
+  }
+
   return {ok: true};
 }
 

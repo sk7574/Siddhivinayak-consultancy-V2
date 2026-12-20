@@ -1,10 +1,11 @@
 import React, {useLayoutEffect, useRef, useState} from 'react';
-import {CalendarPlus, History, Home, Package, Settings, WifiOff} from 'lucide-react';
+import {ArrowLeft, CalendarPlus, History, Home, Package, Settings, WifiOff} from 'lucide-react';
 import {useBackNavigationLayer} from '../hooks/useBackNavigationLayer';
 import {useOnlineStatus} from '../hooks/useOnlineStatus';
 import {MAIN_TABS, type MainTab} from '../types/navigation';
 import type {ProductImportCategory} from '../utils/productImportLogic';
 import {scrollElementAndWindowToTop} from '../utils/scrollTop';
+import {ContactsPage} from './contacts/ContactsPage';
 import {HistoryTab} from './tabs/HistoryTab';
 import {HomeTab} from './tabs/HomeTab';
 import type {ImportLandingState} from './products/SavedCatalogSection';
@@ -40,6 +41,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   onAccountSynced,
 }) => {
   const [activeTab, setActiveTab] = useState<MainTab>('home');
+  const [showContactsPage, setShowContactsPage] = useState(false);
   const [importLanding, setImportLanding] = useState<ImportLandingState | null>(null);
   const [tabScrollSignal, setTabScrollSignal] = useState(0);
   const mainRef = useRef<HTMLElement | null>(null);
@@ -49,7 +51,19 @@ export const AppShell: React.FC<AppShellProps> = ({
     if (tab !== 'home') {
       setImportLanding(null);
     }
+    setShowContactsPage(false);
     setActiveTab(tab);
+    setTabScrollSignal((prev) => prev + 1);
+  };
+
+  const handleOpenContacts = () => {
+    setActiveTab('home');
+    setShowContactsPage(true);
+    setTabScrollSignal((prev) => prev + 1);
+  };
+
+  const handleCloseContacts = () => {
+    setShowContactsPage(false);
     setTabScrollSignal((prev) => prev + 1);
   };
 
@@ -59,6 +73,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   }, [tabScrollSignal]);
 
   useBackNavigationLayer(activeTab !== 'home', () => handleTabSelect('home'));
+  useBackNavigationLayer(activeTab === 'home' && showContactsPage, handleCloseContacts);
 
   const handleProductImportCompleted = (result: {
     category: ProductImportCategory;
@@ -69,6 +84,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       message: result.message,
       token: Date.now(),
     });
+    setShowContactsPage(false);
     setActiveTab('home');
   };
 
@@ -119,10 +135,29 @@ export const AppShell: React.FC<AppShellProps> = ({
           data-testid="app-header"
           className="sticky top-0 z-30 w-full bg-[#5C0A1E] border-b-2 border-[#C9A227] pt-safe px-safe-only shadow-sm"
         >
-          <div className="flex h-14 w-full items-center justify-center px-4">
-            <h1 className="font-display text-base sm:text-lg font-bold text-center text-[#FFF8EC] tracking-tight truncate">
-              {HEADER_TITLES[activeTab]}
+          <div className="flex h-14 w-full items-center justify-between px-3 sm:px-4">
+            {activeTab === 'home' && showContactsPage ? (
+              <button
+                type="button"
+                onClick={handleCloseContacts}
+                aria-label="Back to Home"
+                data-testid="contacts-back-button"
+                className="inline-flex min-h-[40px] min-w-[64px] shrink-0 items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-[#FFF8EC] transition-colors hover:bg-[#FFFFFF]/10"
+              >
+                <ArrowLeft className="h-4 w-4 shrink-0 text-[#E8D5A3]" />
+                <span>Back</span>
+              </button>
+            ) : (
+              <div className="w-16 shrink-0" aria-hidden="true" />
+            )}
+
+            <h1 className="min-w-0 flex-1 font-display text-base sm:text-lg font-bold text-center text-[#FFF8EC] tracking-tight truncate">
+              {activeTab === 'home' && showContactsPage
+                ? 'Farmer Contacts'
+                : HEADER_TITLES[activeTab]}
             </h1>
+
+            <div className="w-16 shrink-0" aria-hidden="true" />
           </div>
         </header>
 
@@ -140,10 +175,12 @@ export const AppShell: React.FC<AppShellProps> = ({
               <span>Offline Mode — All features and IndexedDB storage are active without internet.</span>
             </div>
           )}
-          {activeTab === 'home' && (
+          {activeTab === 'home' && showContactsPage && <ContactsPage />}
+          {activeTab === 'home' && !showContactsPage && (
             <HomeTab
               username={username}
               onNavigate={handleTabSelect}
+              onOpenContacts={handleOpenContacts}
               importLanding={importLanding}
               onDismissImportLanding={() => setImportLanding(null)}
               onProductImportCompleted={handleProductImportCompleted}

@@ -318,7 +318,8 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
     setIsExporting(true);
     try {
       // Call share immediately with the pre-generated file before any async work or draft state mutations
-      const {outcome} = await shareOrDownloadFile(
+      let fallbackMessageShown = '';
+      const {outcome, shareChannel, fallbackNotice} = await shareOrDownloadFile(
         readyImage.fileName,
         readyImage.file,
         'image/png',
@@ -326,6 +327,14 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
           mode: 'share',
           title: readyImage.exportTitle,
           text: readyImage.exportTitle,
+          whatsappMobile: previewDraft.selectedContactMobile,
+          onDirectWhatsAppFallback: ({reason, message}) => {
+            if (reason === 'whatsapp_not_installed') {
+              fallbackMessageShown = message;
+              setActionStatus(message);
+              showErrorToast(message);
+            }
+          },
         }
       );
       if (outcome === 'cancelled') {
@@ -343,9 +352,19 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
           thumbnailDataUrl
         );
         if (outcome === 'shared') {
-          setActionStatus(
-            `Shared A4 schedule image (${A4_WIDTH} × ${A4_HEIGHT} px · ${sizeLabel}) and saved to History.`
-          );
+          if (shareChannel === 'whatsapp-direct') {
+            setActionStatus(
+              `Opened WhatsApp chat for ${previewDraft.selectedContactMobile} with A4 schedule image (${A4_WIDTH} × ${A4_HEIGHT} px · ${sizeLabel}) and saved to History.`
+            );
+          } else if (fallbackNotice || fallbackMessageShown) {
+            setActionStatus(
+              `${fallbackNotice ?? fallbackMessageShown} Shared A4 schedule image (${A4_WIDTH} × ${A4_HEIGHT} px · ${sizeLabel}) and saved to History.`
+            );
+          } else {
+            setActionStatus(
+              `Shared A4 schedule image (${A4_WIDTH} × ${A4_HEIGHT} px · ${sizeLabel}) and saved to History.`
+            );
+          }
         } else {
           setActionStatus(
             `Direct share sheet is unavailable on this browser. Downloaded A4 image (${A4_WIDTH} × ${A4_HEIGHT} px · ${sizeLabel}) and saved to History.`

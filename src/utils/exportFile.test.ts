@@ -1,10 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  BACKUP_SCHEMA_ID,
+  FIXED_BACKUP_ANDROID_PATH,
+  FIXED_BACKUP_DISPLAY_LOCATION,
+  FIXED_BACKUP_FILENAME,
+  FIXED_BACKUP_FOLDER,
+  FIXED_BACKUP_PREVIOUS_ANDROID_PATH,
+  parseAndValidateBackupJson,
+  type AppBackupPayload,
+} from './backupLogic';
+import {
   downloadSampleProductCsv,
   isShareCancelledError,
+  saveFixedBackupFile,
   shareOrDownloadFile,
   type ExportPlatformAdapter,
+  type NativeBackupFsAdapter,
 } from './exportFile';
 
 test('isShareCancelledError detects Web AbortError and Capacitor Share cancel messages without swallowing real errors', () => {
@@ -429,4 +441,306 @@ test('downloadSampleProductCsv preserves browser download and handles native Doc
     /Documents permission denied/
   );
 });
+
+function makeBackupPayload(exportedAt: number, productName: string): AppBackupPayload {
+  return {
+    schema: BACKUP_SCHEMA_ID,
+    version: 1,
+    exportedAt,
+    lastBackupAt: exportedAt,
+    authAccount: {
+      username: 'siddhi',
+      passwordHash: 'hash123',
+      createdAt: 1699000000000,
+    },
+    products: [
+      {
+        id: `prod_${exportedAt}`,
+        name: productName,
+        doseValue: 500,
+        formulation: 'Powder',
+        information: 'Test note',
+        createdAt: exportedAt,
+        updatedAt: exportedAt,
+      },
+    ],
+    basalDoses: [],
+    template: null,
+    history: [],
+  };
+}
+
+test('saveFixedBackupFile manages Android Documents/Siddhivinayak overwrite, Previous rotation (max 2 files), deleted main recreation, rollback on midway error, restore, and web download', async () => {
+  const folders = new Set<string>();
+  const files = new Map<string, string>();
+
+  const fsAdapter: NativeBackupFsAdapter = {
+    isNativePlatform: () => true,
+    ensureFolder: async (folderPath) => {
+      folders.add(folderPath);
+    },
+    fileExists: async (path) => files.has(path),
+    readUtf8File: async (path) => {
+      const content = files.get(path);
+      if (content === undefined) throw new Error(`Missing file: ${path}`);
+      return content;
+    },
+    writeUtf8File: async (path, content) => {
+      const folder = path.split('/')[0];
+      if (!folders.has(folder)) {
+        throw new Error(`Folder does not exist: ${folder}`);
+      }
+      files.set(path, content);
+      return {uri: `file:///storage/emulated/0/Documents/${path}`};
+    },
+  };
+
+  // 1. First backup: folder and Siddhivinayak-Backup.json created (no Previous copy yet)
+  const b1 = makeBackupPayload(1700000001000, 'First Backup Product');
+  const res1 = await saveFixedBackupFile(b1, {fsAdapter});
+  assert.equal(res1.platform, 'native');
+  assert.equal(res1.displayLocation, FIXED_BACKUP_DISPLAY_LOCATION);
+  assert.equal(res1.hadPreviousCopy, false);
+  assert.equal(folders.has(FIXED_BACKUP_FOLDER), true);
+  assert.deepEqual(Array.from(files.keys()).sort(), [FIXED_BACKUP_ANDROID_PATH]);
+
+  // 2. Second backup: main overwritten, Previous copy created from first backup
+  const b2 = makeBackupPayload(1700000002000, 'Second Backup Product');
+  const res2 = await saveFixedBackupFile(b2, {fsAdapter});
+  assert.equal(res2.hadPreviousCopy, true);
+  assert.deepEqual(Array.from(files.keys()).sort(), [
+    FIXED_BACKUP_PREVIOUS_ANDROID_PATH,
+    FIXED_BACKUP_ANDROID_PATH,
+  ]);
+  const parsedMain2 = parseAndValidateBackupJson(files.get(FIXED_BACKUP_ANDROID_PATH)!);
+  const parsedPrev2 = parseAndValidateBackupJson(files.get(FIXED_BACKUP_PREVIOUS_ANDROID_PATH)!);
+  assert.equal(parsedMain2.ok && parsedMain2.payload.products[0].name, 'Second Backup Product');
+  assert.equal(parsedMain2.ok && parsedMain2.payload.exportedAt, 1700000002000);
+  assert.equal(parsedPrev2.ok && parsedPrev2.payload.products[0].name, 'First Backup Product');
+  assert.equal(parsedPrev2.ok && parsedPrev2.payload.exportedAt, 1700000001000);
+
+  // 3. Third backup: still ONLY 2 files, Previous now holds second backup
+  const b3 = makeBackupPayload(1700000003000, 'Third Backup Product');
+  await saveFixedBackupFile(b3, {fsAdapter});
+  assert.deepEqual(Array.from(files.keys()).sort(), [
+    FIXED_BACKUP_PREVIOUS_ANDROID_PATH,
+    FIXED_BACKUP_ANDROID_PATH,
+  ]);
+  const parsedMain3 = parseAndValidateBackupJson(files.get(FIXED_BACKUP_ANDROID_PATH)!);
+  const parsedPrev3 = parseAndValidateBackupJson(files.get(FIXED_BACKUP_PREVIOUS_ANDROID_PATH)!);
+  assert.equal(parsedMain3.ok && parsedMain3.payload.products[0].name, 'Third Backup Product');
+  assert.equal(parsedPrev3.ok && parsedPrev3.payload.products[0].name, 'Second Backup Product');
+
+  // 4. Delete main file, take backup: new main file created cleanly
+  files.delete(FIXED_BACKUP_ANDROID_PATH);
+  const b4 = makeBackupPayload(1700000004000, 'Recreated Main Product');
+  const res4 = await saveFixedBackupFile(b4, {fsAdapter});
+  assert.equal(res4.hadPreviousCopy, false);
+  const parsedMain4 = parseAndValidateBackupJson(files.get(FIXED_BACKUP_ANDROID_PATH)!);
+  assert.equal(parsedMain4.ok && parsedMain4.payload.products[0].name, 'Recreated Main Product');
+
+  // 5a. Failure while copying Previous keeps main untouched with clear English error
+  const failPrevAdapter: NativeBackupFsAdapter = {
+    ...fsAdapter,
+    writeUtf8File: async (path, content) => {
+      if (path === FIXED_BACKUP_PREVIOUS_ANDROID_PATH) {
+        throw new Error('I/O error writing previous');
+      }
+      return fsAdapter.writeUtf8File(path, content);
+    },
+  };
+  const b5 = makeBackupPayload(1700000005000, 'Should Fail Safely');
+  await assert.rejects(
+    () => saveFixedBackupFile(b5, {fsAdapter: failPrevAdapter}),
+    /Your main backup remains untouched/
+  );
+  const afterPrevFail = parseAndValidateBackupJson(files.get(FIXED_BACKUP_ANDROID_PATH)!);
+  assert.equal(afterPrevFail.ok && afterPrevFail.payload.products[0].name, 'Recreated Main Product');
+
+  // 5b. Midway failure during main overwrite rolls back main backup safely
+  let failNewMainOnce = true;
+  const failMainMidwayAdapter: NativeBackupFsAdapter = {
+    ...fsAdapter,
+    writeUtf8File: async (path, content) => {
+      if (path === FIXED_BACKUP_ANDROID_PATH && failNewMainOnce) {
+        failNewMainOnce = false;
+        files.set(path, '{"corrupt":'); // simulate truncated write
+        throw new Error('Disk full mid-write');
+      }
+      return fsAdapter.writeUtf8File(path, content);
+    },
+  };
+  await assert.rejects(
+    () => saveFixedBackupFile(b5, {fsAdapter: failMainMidwayAdapter}),
+    /Your previous backup remains untouched/
+  );
+  const rolledBackMain = parseAndValidateBackupJson(files.get(FIXED_BACKUP_ANDROID_PATH)!);
+  assert.equal(rolledBackMain.ok && rolledBackMain.payload.products[0].name, 'Recreated Main Product');
+
+  // 6. Web download always uses fixed filename Siddhivinayak-Backup.json
+  const webDownloads: string[] = [];
+  const webAdapter: NativeBackupFsAdapter = {
+    ...fsAdapter,
+    isNativePlatform: () => false,
+    browserDownload: (_blob, name) => {
+      webDownloads.push(name);
+    },
+  };
+  const webRes = await saveFixedBackupFile(b5, {fsAdapter: webAdapter});
+  assert.equal(webRes.platform, 'web');
+  assert.equal(webRes.fileName, FIXED_BACKUP_FILENAME);
+  assert.deepEqual(webDownloads, ['Siddhivinayak-Backup.json']);
+});
+
+test('shareOrDownloadFile routes native APK share directly to WhatsApp JID when contact mobile is selected, and skips WhatsApp when unselected or downloading', async () => {
+  const samplePngDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+  const whatsappCalls: Array<{fileUri: string; jid: string}> = [];
+  const nativeShareCalls: Array<{files: string[]}> = [];
+  const documentSaves: string[] = [];
+
+  const adapter: ExportPlatformAdapter = {
+    isNativePlatform: () => true,
+    writeCacheFile: async (fileName) => ({
+      uri: `file:///data/user/0/com.siddhivinayak.agriconsultancy/cache/${fileName}`,
+    }),
+    savePublicFile: async (fileName) => {
+      documentSaves.push(fileName);
+      return {
+        uri: `file:///storage/emulated/0/Documents/${fileName}`,
+        folderName: 'Documents',
+      };
+    },
+    shareToWhatsApp: async (opts) => {
+      whatsappCalls.push(opts);
+      return {opened: true, packageName: 'com.whatsapp'};
+    },
+    nativeShare: async (opts) => {
+      nativeShareCalls.push({files: opts.files});
+    },
+  };
+
+  // 1. Contact selected + Share -> WhatsApp direct only (normal share sheet NOT opened)
+  const directRes = await shareOrDownloadFile('Ramesh Patil 20-12-2026.png', samplePngDataUrl, 'image/png', {
+    mode: 'share',
+    title: 'Ramesh Patil 20-12-2026',
+    whatsappMobile: '9823012345',
+    platformOverride: adapter,
+  });
+  assert.deepEqual(directRes, {outcome: 'shared', shareChannel: 'whatsapp-direct'});
+  assert.equal(whatsappCalls.length, 1);
+  assert.deepEqual(whatsappCalls[0], {
+    fileUri: 'file:///data/user/0/com.siddhivinayak.agriconsultancy/cache/Ramesh Patil 20-12-2026.png',
+    jid: '919823012345@s.whatsapp.net',
+  });
+  assert.equal(nativeShareCalls.length, 0);
+
+  // 2. No contact selected + Share -> normal share sheet directly
+  const normalRes = await shareOrDownloadFile('Manual Farmer 20-12-2026.png', samplePngDataUrl, 'image/png', {
+    mode: 'share',
+    title: 'Manual Farmer 20-12-2026',
+    whatsappMobile: null,
+    platformOverride: adapter,
+  });
+  assert.deepEqual(normalRes, {outcome: 'shared'});
+  assert.equal(whatsappCalls.length, 1);
+  assert.equal(nativeShareCalls.length, 1);
+
+  // 3. Download mode -> never triggers WhatsApp or share sheet even if mobile is passed
+  const downloadRes = await shareOrDownloadFile('Ramesh Patil 20-12-2026.png', samplePngDataUrl, 'image/png', {
+    mode: 'download',
+    whatsappMobile: '9823012345',
+    platformOverride: adapter,
+  });
+  assert.equal(downloadRes.outcome, 'downloaded');
+  assert.equal(documentSaves.length, 1);
+  assert.equal(whatsappCalls.length, 1);
+});
+
+test('shareOrDownloadFile notifies user and falls back cleanly to normal Android share sheet when WhatsApp is not installed or fails to launch', async () => {
+  const samplePngDataUrl =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+  const fallbackEvents: Array<{reason: string; message: string}> = [];
+  let nativeShareCount = 0;
+
+  // Case A: WhatsApp not installed
+  const notInstalledAdapter: ExportPlatformAdapter = {
+    isNativePlatform: () => true,
+    writeCacheFile: async (fileName) => ({uri: `file:///cache/${fileName}`}),
+    shareToWhatsApp: async () => ({
+      opened: false,
+      reason: 'whatsapp_not_installed',
+      message: 'WhatsApp is not installed on this device.',
+    }),
+    nativeShare: async () => {
+      nativeShareCount += 1;
+    },
+  };
+
+  const resNotInstalled = await shareOrDownloadFile('Schedule.png', samplePngDataUrl, 'image/png', {
+    mode: 'share',
+    whatsappMobile: '+91 98230 12345',
+    onDirectWhatsAppFallback: (info) => fallbackEvents.push(info),
+    platformOverride: notInstalledAdapter,
+  });
+  assert.equal(resNotInstalled.outcome, 'shared');
+  assert.equal(resNotInstalled.shareChannel, 'share-sheet-fallback');
+  assert.match(resNotInstalled.fallbackNotice ?? '', /WhatsApp is not installed/i);
+  assert.equal(nativeShareCount, 1);
+  assert.equal(fallbackEvents[0].reason, 'whatsapp_not_installed');
+
+  // Case B: WhatsApp direct call throws unexpected bridge/Android exception -> automatic fallback
+  const throwAdapter: ExportPlatformAdapter = {
+    isNativePlatform: () => true,
+    writeCacheFile: async (fileName) => ({uri: `file:///cache/${fileName}`}),
+    shareToWhatsApp: async () => {
+      throw new Error('Bridge error');
+    },
+    nativeShare: async () => {
+      nativeShareCount += 1;
+    },
+  };
+
+  const resThrown = await shareOrDownloadFile('Schedule.png', samplePngDataUrl, 'image/png', {
+    mode: 'share',
+    whatsappMobile: '9823012345',
+    onDirectWhatsAppFallback: (info) => fallbackEvents.push(info),
+    platformOverride: throwAdapter,
+  });
+  assert.equal(resThrown.outcome, 'shared');
+  assert.equal(resThrown.shareChannel, 'share-sheet-fallback');
+  assert.equal(nativeShareCount, 2);
+  assert.equal(fallbackEvents[1].reason, 'launch_failed');
+
+  // Case C: Web/browser keeps existing share flow and never calls WhatsApp
+  let webWhatsappCalled = false;
+  let webShareCalled = false;
+  const webAdapter: ExportPlatformAdapter = {
+    isNativePlatform: () => false,
+    writeCacheFile: async () => ({uri: 'unused'}),
+    shareToWhatsApp: async () => {
+      webWhatsappCalled = true;
+      return {opened: true};
+    },
+    nativeShare: async () => {
+      throw new Error('unused');
+    },
+    browserShare: async () => {
+      webShareCalled = true;
+      return true;
+    },
+  };
+
+  const webRes = await shareOrDownloadFile('Schedule.png', samplePngDataUrl, 'image/png', {
+    mode: 'share',
+    whatsappMobile: '9823012345',
+    platformOverride: webAdapter,
+  });
+  assert.deepEqual(webRes, {outcome: 'shared'});
+  assert.equal(webWhatsappCalled, false);
+  assert.equal(webShareCalled, true);
+});
+
 

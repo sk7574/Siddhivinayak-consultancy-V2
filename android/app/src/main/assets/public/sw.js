@@ -90,10 +90,7 @@ define(['./workbox-8d0d8005'], (function (workbox) { 'use strict';
     "revision": "1ce735546c6c2d1638696b51b0e49d6e"
   }, {
     "url": "index.html",
-    "revision": "e929cb04e169309f9940c90646c1a28e"
-  }, {
-    "url": "icon.svg",
-    "revision": "a0f4a82c2bafa044687063cbf3737885"
+    "revision": "a7934517ecafb8b2f8867f25b1831de6"
   }, {
     "url": "favicon.ico",
     "revision": "eabe86c30e81a49ec2382e72297afa79"
@@ -113,13 +110,13 @@ define(['./workbox-8d0d8005'], (function (workbox) { 'use strict';
     "url": "assets/workbox-window.prod.es5-Bd17z0YL.js",
     "revision": null
   }, {
-    "url": "assets/web-gdlE-x6i.js",
+    "url": "assets/web-LPswAUSl.js",
     "revision": null
   }, {
-    "url": "assets/web-excgfV-7.js",
+    "url": "assets/web-DesJBT23.js",
     "revision": null
   }, {
-    "url": "assets/web-CG34Op9Z.js",
+    "url": "assets/web-DZ8zrFJT.js",
     "revision": null
   }, {
     "url": "assets/splash-screen.jpg",
@@ -149,25 +146,13 @@ define(['./workbox-8d0d8005'], (function (workbox) { 'use strict';
     "url": "assets/noto-sans-devanagari-devanagari-400-normal-C3l858Lb.woff",
     "revision": null
   }, {
-    "url": "assets/index-ODrSEBj8.js",
+    "url": "assets/index-Ckonry3u.js",
     "revision": null
   }, {
-    "url": "assets/index-BUWgEq3e.css",
+    "url": "assets/index-CUXAFVrH.css",
     "revision": null
   }, {
     "url": "assets/app-logo.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/IMG-20261219-WA5915_ff53e64e.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/IMG-20261219-WA5169_3a652a79.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/IMG-20261218-WA9408_2f7fb7c6.jpg",
-    "revision": null
-  }, {
-    "url": "assets/aistudio/IMG-20261218-WA7806_5dd0d856.jpg",
     "revision": null
   }, {
     "url": "apple-touch-icon.png",

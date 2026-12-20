@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {computeA4LayoutPlan} from './a4LayoutEngine.ts';
+import type {ContactRecord} from './contactLogic.ts';
 import type {ProductRecord} from './productLogic.ts';
 import {
   addBasalToDraft,
@@ -10,10 +12,12 @@ import {
   buildDuplicateDateWarningMessage,
   buildHistoryCategoryMetadata,
   clearAndSwitchScheduleCategory,
+  clearSelectedContactInDraft,
   collectUsedCatalogIds,
   commitCurrentCategoryToDraft,
   createInitialScheduleDraft,
   deleteSavedCategoryFromDraft,
+  filterContactsForScheduleSearch,
   filterStrictCategoryProducts,
   findAnyDuplicateDatePair,
   findDuplicateDateInDates,
@@ -37,6 +41,7 @@ import {
   resetLineDoseToOriginal,
   saveAndSwitchScheduleCategory,
   searchAndSortScheduleProducts,
+  selectContactInDraft,
   switchScheduleCategoryDirect,
   updateDateBlockText,
   updateLineTemporaryDose,
@@ -574,5 +579,84 @@ test('duplicate product rule blocks same product in same date while allowing it 
   draft = addProductToDateBlock(draft, 'dr1', 'drip', {...humic, category: 'Drip'}, 'ldr1');
   assert.equal(draft.dates[0].dripProducts.length, 1);
 });
+
+test('filterContactsForScheduleSearch matches partial farmer names case-insensitively and returns empty when no contacts or blank query', () => {
+  const contacts: ContactRecord[] = [
+    {
+      id: 'cnt_1',
+      name: 'Ramesh Patil',
+      mobile: '9823012345',
+      createdAt: 1000,
+      updatedAt: 1000,
+    },
+    {
+      id: 'cnt_2',
+      name: 'Ganesh Deshmukh',
+      mobile: '9765432100',
+      createdAt: 2000,
+      updatedAt: 2000,
+    },
+  ];
+
+  assert.deepEqual(filterContactsForScheduleSearch([], 'ram'), []);
+  assert.deepEqual(filterContactsForScheduleSearch(contacts, ''), []);
+  assert.deepEqual(filterContactsForScheduleSearch(contacts, '   '), []);
+
+  assert.deepEqual(
+    filterContactsForScheduleSearch(contacts, 'PAT').map((c) => c.id),
+    ['cnt_1']
+  );
+  assert.deepEqual(
+    filterContactsForScheduleSearch(contacts, 'esh').map((c) => c.id),
+    ['cnt_1', 'cnt_2']
+  );
+});
+
+test('selectContactInDraft, name override, category switch, clear selection, and A4 layout never leak mobile number onto A4 plan', () => {
+  const contact: ContactRecord = {
+    id: 'cnt_1',
+    name: 'Ramesh Patil',
+    mobile: '9823012345',
+    createdAt: 1000,
+    updatedAt: 1000,
+  };
+  const originalSnapshot = structuredClone(contact);
+
+  let draft = createInitialScheduleDraft('d1', 'spray');
+  draft = selectContactInDraft(draft, contact);
+  assert.equal(draft.farmerName, 'Ramesh Patil');
+  assert.equal(draft.selectedContactId, 'cnt_1');
+  assert.equal(draft.selectedContactMobile, '9823012345');
+
+  // Edit farmer name for this schedule only -> number stays, saved contact is untouched
+  draft = {...draft, farmerName: 'Ramesh Patil (Plot 2)'};
+  assert.equal(draft.selectedContactMobile, '9823012345');
+  assert.deepEqual(contact, originalSnapshot);
+
+  // Add product + date and switch category -> contact stays selected
+  draft = updateDateBlockText(draft, 'd1', '20 Dec 2026');
+  draft = addProductToDateBlock(draft, 'd1', 'spray', SAMPLE_SPRAY_POWDER, 'l1');
+  const clearedCategory = clearAndSwitchScheduleCategory(draft, 'drip', 'd2');
+  assert.equal(clearedCategory.selectedContactId, 'cnt_1');
+  assert.equal(clearedCategory.selectedContactMobile, '9823012345');
+
+  // Verify A4 layout plan includes only edited farmer name and NEVER mobile number
+  const plan = computeA4LayoutPlan(draft, 20, (text, fontSize) => text.length * fontSize * 0.5, 100);
+  assert.equal(plan.farmerLines.join(' ').includes('Ramesh Patil (Plot 2)'), true);
+  assert.equal(plan.farmerLines.join(' ').includes('9823012345'), false);
+
+  // Remove selected contact -> mobile clears, edited farmerName stays
+  const removedContactDraft = clearSelectedContactInDraft(draft);
+  assert.equal(removedContactDraft.farmerName, 'Ramesh Patil (Plot 2)');
+  assert.equal(removedContactDraft.selectedContactId, undefined);
+  assert.equal(removedContactDraft.selectedContactMobile, undefined);
+
+  // Clear All -> createInitialScheduleDraft wipes name and contact selection
+  const resetDraft = createInitialScheduleDraft('d_reset', null);
+  assert.equal(resetDraft.farmerName, '');
+  assert.equal(resetDraft.selectedContactId, undefined);
+  assert.equal(resetDraft.selectedContactMobile, undefined);
+});
+
 
 

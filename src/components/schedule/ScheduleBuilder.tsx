@@ -6,10 +6,12 @@ import {
   Check,
   Droplets,
   Layers,
+  Phone,
   RotateCcw,
   Sprout,
   Trash2,
   User,
+  X,
 } from 'lucide-react';
 import {useBackNavigationLayer} from '../../hooks/useBackNavigationLayer';
 import {DoseWarningDialog} from './DoseWarningDialog';
@@ -20,11 +22,13 @@ import {
   DATA_UPDATED_EVENT,
   clearActiveScheduleDraft,
   getAllBasalDoses,
+  getAllContacts,
   getAllProducts,
   loadActiveScheduleDraft,
   saveActiveScheduleDraft,
   touchCatalogItemsLastUsed,
 } from '../../db/storage';
+import type {ContactRecord} from '../../utils/contactLogic';
 import {formatSmartDose, getDoseBasisMeta, type ProductRecord} from '../../utils/productLogic';
 import {
   dismissActiveToast,
@@ -39,9 +43,11 @@ import {
   addProductToDateBlock,
   buildDuplicateDateWarningMessage,
   clearAndSwitchScheduleCategory,
+  clearSelectedContactInDraft,
   commitCurrentCategoryToDraft,
   createInitialScheduleDraft,
   deleteSavedCategoryFromDraft,
+  filterContactsForScheduleSearch,
   filterStrictCategoryProducts,
   findAnyDuplicateDatePair,
   findDuplicateDateInDates,
@@ -63,6 +69,7 @@ import {
   removeLineFromDraft,
   resetLineDoseToOriginal,
   saveAndSwitchScheduleCategory,
+  selectContactInDraft,
   switchScheduleCategoryDirect,
   updateDateBlockText,
   updateLineTemporaryDose,
@@ -176,6 +183,8 @@ export const ScheduleBuilder: React.FC = () => {
   );
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [basalDoses, setBasalDoses] = useState<ProductRecord[]>([]);
+  const [contacts, setContacts] = useState<ContactRecord[]>([]);
+  const [isContactDropdownOpen, setIsContactDropdownOpen] = useState(false);
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -188,6 +197,7 @@ export const ScheduleBuilder: React.FC = () => {
   const [confirmClearAll, setConfirmClearAll] = useState(false);
   const editStartDateRef = useRef<Record<string, string>>({});
   const dateFieldRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const farmerFieldWrapperRef = useRef<HTMLDivElement | null>(null);
 
   useBackNavigationLayer(mode === 'preview', () => setMode('edit'));
   useBackNavigationLayer(pendingCategorySwitch !== null, () => setPendingCategorySwitch(null));
@@ -205,16 +215,34 @@ export const ScheduleBuilder: React.FC = () => {
   }, [draft]);
 
   useEffect(() => {
+    if (!isContactDropdownOpen) return;
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      if (
+        farmerFieldWrapperRef.current &&
+        !farmerFieldWrapperRef.current.contains(event.target as Node)
+      ) {
+        setIsContactDropdownOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutsidePointerDown);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsidePointerDown);
+    };
+  }, [isContactDropdownOpen]);
+
+  useEffect(() => {
     let active = true;
     const loadCatalogs = async () => {
       try {
-        const [loadedProducts, loadedBasal] = await Promise.all([
+        const [loadedProducts, loadedBasal, loadedContacts] = await Promise.all([
           getAllProducts(),
           getAllBasalDoses(),
+          getAllContacts().catch(() => [] as ContactRecord[]),
         ]);
         if (active) {
           setProducts(loadedProducts);
           setBasalDoses(loadedBasal);
+          setContacts(loadedContacts);
         }
       } catch {
         if (active) {
@@ -401,10 +429,25 @@ export const ScheduleBuilder: React.FC = () => {
   const confirmResetAllSchedule = () => {
     clearActiveScheduleDraft();
     setDraft(createInitialScheduleDraft(nextId('date'), null));
+    setIsContactDropdownOpen(false);
     setValidationError(null);
     setHighlightedDateId(null);
     setConfirmClearAll(false);
   };
+
+  const handleSelectContact = (contact: ContactRecord) => {
+    setDraft((prev) => selectContactInDraft(prev, contact));
+    setIsContactDropdownOpen(false);
+    if (validationError) setValidationError(null);
+  };
+
+  const handleClearSelectedContact = () => {
+    setDraft((prev) => clearSelectedContactInDraft(prev));
+  };
+
+  const matchingContacts = filterContactsForScheduleSearch(contacts, draft.farmerName);
+  const showContactSuggestions =
+    isContactDropdownOpen && contacts.length > 0 && matchingContacts.length > 0;
 
   const strictCategoryProducts = filterStrictCategoryProducts(
     products,
@@ -514,18 +557,104 @@ export const ScheduleBuilder: React.FC = () => {
                 >
                   Farmer Name (Required)
                 </label>
-                <input
-                  id="farmer-name-input"
-                  type="text"
-                  value={draft.farmerName}
-                  onChange={(e) => {
-                    const nextName = e.target.value;
-                    setDraft((prev) => ({...prev, farmerName: nextName}));
-                    if (validationError) setValidationError(null);
-                  }}
-                  placeholder="e.g. Ramesh Patil (Plot No. 2)"
-                  className="mt-1.5 min-h-[46px] w-full rounded-xl border border-[#E8D5A3] bg-[#FFF8EC] px-4 py-2.5 text-sm sm:text-base text-[#2B2118] placeholder:text-[#2B2118]/45 focus:border-[#5C0A1E] focus:outline-none"
-                />
+
+                <div ref={farmerFieldWrapperRef} className="relative mt-1.5">
+                  <input
+                    id="farmer-name-input"
+                    type="text"
+                    value={draft.farmerName}
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded={showContactSuggestions}
+                    aria-controls="schedule-contact-suggestions"
+                    onFocus={() => {
+                      if (
+                        contacts.length > 0 &&
+                        !draft.selectedContactMobile &&
+                        draft.farmerName.trim().length > 0
+                      ) {
+                        setIsContactDropdownOpen(true);
+                      }
+                    }}
+                    onChange={(e) => {
+                      const nextName = e.target.value;
+                      setDraft((prev) => ({...prev, farmerName: nextName}));
+                      if (contacts.length > 0) {
+                        setIsContactDropdownOpen(nextName.trim().length > 0);
+                      }
+                      if (validationError) setValidationError(null);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape' && isContactDropdownOpen) {
+                        setIsContactDropdownOpen(false);
+                      }
+                    }}
+                    placeholder="e.g. Ramesh Patil (Plot No. 2)"
+                    className="min-h-[46px] w-full rounded-xl border border-[#E8D5A3] bg-[#FFF8EC] px-4 py-2.5 text-sm sm:text-base text-[#2B2118] placeholder:text-[#2B2118]/45 focus:border-[#5C0A1E] focus:outline-none"
+                  />
+
+                  {showContactSuggestions && (
+                    <ul
+                      id="schedule-contact-suggestions"
+                      role="listbox"
+                      aria-label="Matching farmer contacts"
+                      data-testid="schedule-contact-suggestions"
+                      className="absolute left-0 right-0 top-full z-20 mt-1.5 max-h-60 overflow-y-auto divide-y divide-[#E8D5A3]/70 rounded-xl border-2 border-[#C9A227] bg-[#FFFFFF] shadow-lg"
+                    >
+                      {matchingContacts.map((contact) => (
+                        <li key={contact.id}>
+                          <button
+                            type="button"
+                            role="option"
+                            aria-selected={draft.selectedContactId === contact.id}
+                            data-testid="schedule-contact-suggestion"
+                            onClick={() => handleSelectContact(contact)}
+                            className="flex min-h-[46px] w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[#FFF8EC] focus:bg-[#FFF8EC] focus:outline-none"
+                          >
+                            <span className="min-w-0 truncate text-sm font-semibold text-[#2B2118]">
+                              {contact.name}
+                            </span>
+                            <span className="inline-flex shrink-0 items-center gap-1 text-xs font-bold tabular-nums text-[#0B3D2E]">
+                              <Phone className="h-3.5 w-3.5 shrink-0 text-[#5C0A1E]/75" aria-hidden="true" />
+                              <span>{contact.mobile}</span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {draft.selectedContactMobile && (
+                  <div
+                    data-testid="schedule-selected-contact-box"
+                    className="mt-2.5 flex items-center justify-between gap-3 rounded-xl border border-[#0B3D2E]/30 bg-[#0B3D2E]/8 px-3.5 py-2.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Phone className="h-4 w-4 shrink-0 text-[#0B3D2E]" aria-hidden="true" />
+                      <div className="min-w-0 text-xs sm:text-sm text-[#2B2118]">
+                        <span className="font-medium text-[#2B2118]/75">Contact Mobile: </span>
+                        <span
+                          data-testid="schedule-selected-contact-mobile"
+                          className="font-bold tabular-nums text-[#0B3D2E] select-none"
+                        >
+                          {draft.selectedContactMobile}
+                        </span>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleClearSelectedContact}
+                      aria-label="Remove selected contact"
+                      data-testid="schedule-clear-selected-contact"
+                      className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded-lg border border-[#5C0A1E]/25 bg-[#FFFFFF] px-2.5 py-1 text-xs font-semibold text-[#5C0A1E] transition-colors hover:bg-[#5C0A1E] hover:text-[#FFF8EC]"
+                    >
+                      <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Remove</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* 3 Category Selection Buttons with Saved / Editing status */}

@@ -1,7 +1,25 @@
 import {Capacitor} from '@capacitor/core';
-import {Directory, Filesystem} from '@capacitor/filesystem';
+import {Directory, Encoding, Filesystem} from '@capacitor/filesystem';
 import {Share} from '@capacitor/share';
+import {
+  FIXED_BACKUP_ANDROID_PATH,
+  FIXED_BACKUP_DISPLAY_LOCATION,
+  FIXED_BACKUP_FILENAME,
+  FIXED_BACKUP_FOLDER,
+  FIXED_BACKUP_PREVIOUS_ANDROID_PATH,
+  serializeBackupPayload,
+  validateSerializedBackupCompleteness,
+  type AppBackupPayload,
+} from './backupLogic';
 import {buildTimestampedSampleFileName} from './productImportLogic';
+import {
+  WHATSAPP_DIRECT_OPEN_FAILED_FALLBACK_MESSAGE,
+  WHATSAPP_NOT_INSTALLED_FALLBACK_MESSAGE,
+  buildWhatsAppJid,
+  tryNativeDirectWhatsAppShare,
+  type DirectWhatsAppFailureReason,
+  type DirectWhatsAppShareResult,
+} from './whatsappShare';
 
 export type ExportMode = 'share' | 'download';
 
@@ -20,6 +38,10 @@ export interface ExportPlatformAdapter {
     files: string[];
     dialogTitle?: string;
   }) => Promise<void>;
+  shareToWhatsApp?: (options: {
+    fileUri: string;
+    jid: string;
+  }) => Promise<DirectWhatsAppShareResult>;
   browserShare?: (payload: ShareData) => Promise<boolean>;
   browserDownload?: (blob: Blob, fileName: string) => void;
 }
@@ -29,6 +51,11 @@ export interface ShareOrDownloadOptions {
   title?: string;
   text?: string;
   dialogTitle?: string;
+  whatsappMobile?: string | null;
+  onDirectWhatsAppFallback?: (info: {
+    reason: DirectWhatsAppFailureReason;
+    message: string;
+  }) => void;
   platformOverride?: ExportPlatformAdapter;
 }
 
@@ -234,6 +261,7 @@ const defaultPlatformAdapter: ExportPlatformAdapter = {
   nativeShare: async (shareOptions) => {
     await Share.share(shareOptions);
   },
+  shareToWhatsApp: (opts) => tryNativeDirectWhatsAppShare(opts),
   browserShare: async (payload: ShareData) => {
     if (
       typeof navigator === 'undefined' ||
@@ -264,7 +292,13 @@ export async function shareOrDownloadFile(
   data: Blob | string,
   mimeType: string,
   options: ShareOrDownloadOptions = {}
-): Promise<{outcome: ExportOutcome; savedFolder?: string; savedUri?: string}> {
+): Promise<{
+  outcome: ExportOutcome;
+  savedFolder?: string;
+  savedUri?: string;
+  shareChannel?: 'whatsapp-direct' | 'share-sheet-fallback';
+  fallbackNotice?: string;
+}> {
   const mode: ExportMode = options.mode ?? 'share';
   const adapter = options.platformOverride ?? defaultPlatformAdapter;
 
@@ -309,6 +343,40 @@ export async function shareOrDownloadFile(
       throw new Error(`Could not create local file URI for ${fileName}.`);
     }
 
+    const whatsappJid = buildWhatsAppJid(options.whatsappMobile);
+    let fallbackNotice: string | undefined;
+
+    if (whatsappJid) {
+      const directShareFn = adapter.shareToWhatsApp ?? defaultPlatformAdapter.shareToWhatsApp;
+      let directResult: DirectWhatsAppShareResult;
+      try {
+        directResult = directShareFn
+          ? await directShareFn({fileUri: written.uri, jid: whatsappJid})
+          : {opened: false, reason: 'launch_failed'};
+      } catch (err) {
+        directResult = {
+          opened: false,
+          reason: 'launch_failed',
+          message: err instanceof Error ? err.message : String(err ?? ''),
+        };
+      }
+
+      if (directResult.opened) {
+        return {outcome: 'shared', shareChannel: 'whatsapp-direct'};
+      }
+
+      const reason: DirectWhatsAppFailureReason = directResult.reason ?? 'launch_failed';
+      fallbackNotice =
+        reason === 'whatsapp_not_installed'
+          ? WHATSAPP_NOT_INSTALLED_FALLBACK_MESSAGE
+          : WHATSAPP_DIRECT_OPEN_FAILED_FALLBACK_MESSAGE;
+
+      options.onDirectWhatsAppFallback?.({
+        reason,
+        message: fallbackNotice,
+      });
+    }
+
     try {
       await adapter.nativeShare({
         title: options.title ?? fileName,
@@ -316,6 +384,13 @@ export async function shareOrDownloadFile(
         files: [written.uri],
         dialogTitle: options.dialogTitle ?? options.title ?? fileName,
       });
+      if (fallbackNotice) {
+        return {
+          outcome: 'shared',
+          shareChannel: 'share-sheet-fallback',
+          fallbackNotice,
+        };
+      }
       return {outcome: 'shared'};
     } catch (err) {
       if (isShareCancelledError(err)) {
@@ -458,6 +533,212 @@ export async function downloadSampleProductCsv(
         );
       }
     }
+  }
+}
+
+export interface NativeBackupFsAdapter {
+  isNativePlatform: () => boolean;
+  ensureFolder: (folderPath: string) => Promise<void>;
+  fileExists: (path: string) => Promise<boolean>;
+  readUtf8File: (path: string) => Promise<string>;
+  writeUtf8File: (path: string, content: string) => Promise<{uri: string}>;
+  browserDownload?: (blob: Blob, fileName: string) => void;
+}
+
+export interface FixedBackupSaveResult {
+  platform: 'native' | 'web';
+  fileName: string;
+  displayLocation: string;
+  savedUri?: string;
+  hadPreviousCopy: boolean;
+}
+
+const defaultNativeBackupFsAdapter: NativeBackupFsAdapter = {
+  isNativePlatform: () => Capacitor.isNativePlatform(),
+  ensureFolder: async (folderPath: string) => {
+    let existsAsDir = false;
+    try {
+      const info = await Filesystem.stat({
+        path: folderPath,
+        directory: Directory.Documents,
+      });
+      if (info.type === 'directory') {
+        existsAsDir = true;
+      } else {
+        throw new Error(
+          `Cannot create Documents/${folderPath} because a file with the same name already exists.`
+        );
+      }
+    } catch (statErr) {
+      if (
+        statErr instanceof Error &&
+        statErr.message.startsWith('Cannot create Documents/')
+      ) {
+        throw statErr;
+      }
+    }
+
+    if (!existsAsDir) {
+      try {
+        await Filesystem.mkdir({
+          path: folderPath,
+          directory: Directory.Documents,
+          recursive: true,
+        });
+      } catch (mkdirErr) {
+        const msg = mkdirErr instanceof Error ? mkdirErr.message : String(mkdirErr ?? '');
+        if (!/already exists/i.test(msg)) {
+          throw mkdirErr;
+        }
+      }
+    }
+  },
+  fileExists: async (path: string) => {
+    try {
+      const info = await Filesystem.stat({
+        path,
+        directory: Directory.Documents,
+      });
+      return info.type === 'file';
+    } catch {
+      return false;
+    }
+  },
+  readUtf8File: async (path: string) => {
+    const res = await Filesystem.readFile({
+      path,
+      directory: Directory.Documents,
+      encoding: Encoding.UTF8,
+    });
+    if (typeof res.data === 'string') {
+      return res.data;
+    }
+    return await res.data.text();
+  },
+  writeUtf8File: async (path: string, content: string) => {
+    const res = await Filesystem.writeFile({
+      path,
+      data: content,
+      directory: Directory.Documents,
+      encoding: Encoding.UTF8,
+      recursive: true,
+    });
+    return {uri: res.uri};
+  },
+  browserDownload: triggerBrowserBlobDownload,
+};
+
+function formatBackupFsError(context: string, err: unknown): string {
+  const detail = err instanceof Error ? err.message : String(err ?? '');
+  if (/permission|eacces|denied/i.test(detail)) {
+    return `${context} Android denied access to the Documents/Siddhivinayak folder. If you reinstalled the app over an older backup file, delete or rename the old file in your Files app and try again.`;
+  }
+  return detail ? `${context} (${detail})` : context;
+}
+
+export async function saveFixedBackupFile(
+  payload: AppBackupPayload,
+  options: {fsAdapter?: NativeBackupFsAdapter} = {}
+): Promise<FixedBackupSaveResult> {
+  const adapter = options.fsAdapter ?? defaultNativeBackupFsAdapter;
+
+  let jsonText = '';
+  try {
+    jsonText = serializeBackupPayload(payload);
+  } catch (err) {
+    throw new Error(
+      formatBackupFsError(
+        'Could not prepare the backup file. Existing backup files were left untouched.',
+        err
+      )
+    );
+  }
+
+  const preCheck = validateSerializedBackupCompleteness(jsonText, payload);
+  if (!preCheck.ok) {
+    throw new Error(
+      `${preCheck.error} Existing backup files were left untouched.`
+    );
+  }
+
+  if (!adapter.isNativePlatform()) {
+    const blob = new Blob([jsonText], {type: 'application/json'});
+    const runBrowserDownload = adapter.browserDownload ?? triggerBrowserBlobDownload;
+    runBrowserDownload(blob, FIXED_BACKUP_FILENAME);
+    return {
+      platform: 'web',
+      fileName: FIXED_BACKUP_FILENAME,
+      displayLocation: FIXED_BACKUP_FILENAME,
+      hadPreviousCopy: false,
+    };
+  }
+
+  try {
+    await adapter.ensureFolder(FIXED_BACKUP_FOLDER);
+  } catch (err) {
+    throw new Error(
+      formatBackupFsError(
+        `Could not open or create Documents/${FIXED_BACKUP_FOLDER}. Any existing backup file was left untouched.`,
+        err
+      )
+    );
+  }
+
+  const hadPreviousCopy = await adapter.fileExists(FIXED_BACKUP_ANDROID_PATH);
+  let previousBackupText: string | null = null;
+
+  if (hadPreviousCopy) {
+    try {
+      previousBackupText = await adapter.readUtf8File(FIXED_BACKUP_ANDROID_PATH);
+    } catch (err) {
+      throw new Error(
+        formatBackupFsError(
+          `Could not read the existing ${FIXED_BACKUP_DISPLAY_LOCATION} before creating the safety copy. Existing backup was left untouched.`,
+          err
+        )
+      );
+    }
+
+    try {
+      await adapter.writeUtf8File(FIXED_BACKUP_PREVIOUS_ANDROID_PATH, previousBackupText);
+    } catch (err) {
+      throw new Error(
+        formatBackupFsError(
+          `Could not save the safety copy to Documents/${FIXED_BACKUP_PREVIOUS_ANDROID_PATH}. Your main backup remains untouched.`,
+          err
+        )
+      );
+    }
+  }
+
+  try {
+    const writeRes = await adapter.writeUtf8File(FIXED_BACKUP_ANDROID_PATH, jsonText);
+    const writtenText = await adapter.readUtf8File(FIXED_BACKUP_ANDROID_PATH);
+    const postCheck = validateSerializedBackupCompleteness(writtenText, payload);
+    if (!postCheck.ok) {
+      throw new Error(postCheck.error);
+    }
+    return {
+      platform: 'native',
+      fileName: FIXED_BACKUP_FILENAME,
+      displayLocation: FIXED_BACKUP_DISPLAY_LOCATION,
+      savedUri: writeRes.uri,
+      hadPreviousCopy,
+    };
+  } catch (err) {
+    if (previousBackupText !== null) {
+      try {
+        await adapter.writeUtf8File(FIXED_BACKUP_ANDROID_PATH, previousBackupText);
+      } catch {
+        // Safety copy in Siddhivinayak-Backup-Previous.json still remains intact
+      }
+    }
+    throw new Error(
+      formatBackupFsError(
+        `Could not save backup to ${FIXED_BACKUP_DISPLAY_LOCATION}. Your previous backup remains untouched.`,
+        err
+      )
+    );
   }
 }
 

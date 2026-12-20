@@ -1,13 +1,20 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {FileText, History} from 'lucide-react';
+import {AlertTriangle, ChevronRight, Download, FileText, History, Users} from 'lucide-react';
 import {
   DATA_UPDATED_EVENT,
   getAllBasalDoses,
+  getAllContacts,
   getAllHistory,
   getAllProducts,
+  getBackupReminderSnoozeUntil,
+  getLastBackupAt,
   loadActiveScheduleDraft,
+  snoozeBackupReminderForOneDay,
 } from '../../db/storage';
 import type {MainTab} from '../../types/navigation';
+import {exportAndSaveDeviceBackup} from '../../utils/backupExport';
+import {evaluateHomeBackupReminder} from '../../utils/backupLogic';
+import type {ContactRecord} from '../../utils/contactLogic';
 import type {HistoryRecord} from '../../utils/historyLogic';
 import {
   computeHomeDashboardStats,
@@ -16,6 +23,8 @@ import {
 import type {ProductImportCategory} from '../../utils/productImportLogic';
 import type {ProductRecord} from '../../utils/productLogic';
 import type {ScheduleDraft} from '../../utils/scheduleLogic';
+import {showErrorToast, showSuccessToast} from '../../utils/toast';
+import {ContactImportManager} from '../contacts/ContactImportManager';
 import {
   SavedCatalogSection,
   type ImportLandingState,
@@ -25,6 +34,7 @@ import {ProductImportManager} from '../settings/ProductImportManager';
 interface HomeTabProps {
   username: string;
   onNavigate: (tab: MainTab) => void;
+  onOpenContacts: () => void;
   importLanding?: ImportLandingState | null;
   onDismissImportLanding?: () => void;
   onProductImportCompleted?: (result: {
@@ -35,6 +45,7 @@ interface HomeTabProps {
 
 export const HomeTab: React.FC<HomeTabProps> = ({
   onNavigate,
+  onOpenContacts,
   importLanding = null,
   onDismissImportLanding,
   onProductImportCompleted,
@@ -42,24 +53,41 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [basalDoses, setBasalDoses] = useState<ProductRecord[]>([]);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
+  const [contacts, setContacts] = useState<ContactRecord[]>([]);
   const [activeDraft, setActiveDraft] = useState<ScheduleDraft | null>(() =>
     loadActiveScheduleDraft()
   );
+  const [lastBackupAt, setLastBackupAt] = useState<number | null>(null);
+  const [snoozedUntil, setSnoozedUntil] = useState<number | null>(() =>
+    getBackupReminderSnoozeUntil()
+  );
+  const [isExportingBackup, setIsExportingBackup] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [loadError, setLoadError] = useState(false);
 
   const loadDashboardData = useCallback(async () => {
     try {
-      const [loadedProducts, loadedBasalDoses, loadedHistory] = await Promise.all([
+      const [
+        loadedProducts,
+        loadedBasalDoses,
+        loadedHistory,
+        loadedContacts,
+        loadedLastBackupAt,
+      ] = await Promise.all([
         getAllProducts(),
         getAllBasalDoses(),
         getAllHistory(),
+        getAllContacts(),
+        getLastBackupAt(),
       ]);
       setProducts(loadedProducts);
       setBasalDoses(loadedBasalDoses);
       setHistory(loadedHistory);
+      setContacts(loadedContacts);
       setActiveDraft(loadActiveScheduleDraft());
+      setLastBackupAt(loadedLastBackupAt);
+      setSnoozedUntil(getBackupReminderSnoozeUntil());
       setNowMs(Date.now());
       setLoadError(false);
     } catch {
@@ -80,6 +108,9 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         void loadDashboardData();
       }
     };
+    const clockInterval = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 60_000);
 
     window.addEventListener(DATA_UPDATED_EVENT, handleDataUpdated);
     window.addEventListener('focus', handleDataUpdated);
@@ -87,6 +118,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      window.clearInterval(clockInterval);
       window.removeEventListener(DATA_UPDATED_EVENT, handleDataUpdated);
       window.removeEventListener('focus', handleDataUpdated);
       window.removeEventListener('storage', handleDataUpdated);
@@ -98,6 +130,52 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     () => computeHomeDashboardStats(products, basalDoses, history, nowMs, activeDraft),
     [products, basalDoses, history, nowMs, activeDraft]
   );
+
+  const backupReminder = useMemo(() => {
+    if (loadingCatalog || loadError) {
+      return {
+        shouldShow: false,
+        title: '',
+        message: '',
+        daysSinceBackup: null,
+      };
+    }
+
+    const hasData =
+      products.length > 0 ||
+      basalDoses.length > 0 ||
+      history.length > 0 ||
+      contacts.length > 0;
+    return evaluateHomeBackupReminder({
+      hasData,
+      lastBackupAt,
+      snoozedUntil,
+      nowMs,
+    });
+  }, [loadingCatalog, loadError, products.length, basalDoses.length, history.length, contacts.length, lastBackupAt, snoozedUntil, nowMs]);
+
+  const handleBackupNow = useCallback(async () => {
+    if (isExportingBackup) return;
+    setIsExportingBackup(true);
+    try {
+      const {payload, toastMessage} = await exportAndSaveDeviceBackup();
+      setLastBackupAt(payload.lastBackupAt);
+      setSnoozedUntil(null);
+      setNowMs(Date.now());
+      showSuccessToast(toastMessage);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to export backup file.';
+      showErrorToast(message);
+    } finally {
+      setIsExportingBackup(false);
+    }
+  }, [isExportingBackup]);
+
+  const handleRemindTomorrow = useCallback(() => {
+    const until = snoozeBackupReminderForOneDay(Date.now());
+    setSnoozedUntil(until);
+    setNowMs(Date.now());
+  }, []);
 
   const welcomeDateLabel = useMemo(() => formatWelcomeDate(nowMs), [nowMs]);
 
@@ -123,6 +201,55 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           className="mt-3.5 h-0.5 w-20 bg-[#C9A227]"
         />
       </section>
+
+      {backupReminder.shouldShow && (
+        <section
+          role="region"
+          aria-label="Backup Pending"
+          data-testid="home-backup-reminder-banner"
+          className="rounded-2xl border-2 border-[#C9A227] bg-[#FFF8EC] p-4 sm:p-5 shadow-sm"
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#5C0A1E] text-[#E8D5A3]">
+              <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h3 className="font-display text-lg sm:text-xl font-bold text-[#5C0A1E]">
+                {backupReminder.title}
+              </h3>
+              <p
+                data-testid="home-backup-reminder-message"
+                className="mt-1 text-sm font-medium leading-relaxed text-[#2B2118]"
+              >
+                {backupReminder.message}
+              </p>
+
+              <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  data-testid="home-backup-now-btn"
+                  onClick={() => void handleBackupNow()}
+                  disabled={isExportingBackup}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[#0B3D2E] px-4 py-2 text-sm font-semibold text-[#FFF8EC] shadow-sm transition-colors hover:bg-[#0B3D2E]/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A227] disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{isExportingBackup ? 'Backing Up...' : 'Backup Now'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="home-remind-tomorrow-btn"
+                  onClick={handleRemindTomorrow}
+                  disabled={isExportingBackup}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-[#5C0A1E]/40 bg-[#FFFFFF] px-4 py-2 text-sm font-semibold text-[#5C0A1E] transition-colors hover:bg-[#5C0A1E] hover:text-[#FFF8EC] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A227] disabled:opacity-50 whitespace-nowrap"
+                >
+                  Remind Tomorrow
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {loadError && (
         <div
@@ -260,6 +387,45 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       />
 
       <ProductImportManager onImportCompleted={onProductImportCompleted} />
+
+      <ContactImportManager />
+
+      <section
+        aria-labelledby="view-contacts-heading"
+        data-testid="view-contacts-section"
+        className="rounded-2xl border border-[#E8D5A3] bg-[#FFFFFF] p-5 sm:p-6 shadow-sm"
+      >
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0B3D2E] text-[#E8D5A3]">
+              <Users className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h2
+                id="view-contacts-heading"
+                className="font-display text-xl font-bold text-[#5C0A1E]"
+              >
+                Farmer Contacts
+              </h2>
+              <p className="text-xs sm:text-sm text-[#2B2118]/75">
+                {contacts.length === 0
+                  ? 'No saved contacts yet. Add or import farmer contacts to view them here.'
+                  : `${contacts.length} saved farmer ${contacts.length === 1 ? 'contact' : 'contacts'} available offline.`}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            data-testid="view-contacts-button"
+            onClick={onOpenContacts}
+            className="inline-flex min-h-[46px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0B3D2E] px-5 py-2.5 text-sm font-semibold text-[#FFF8EC] shadow-sm transition-colors hover:bg-[#0B3D2E]/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C9A227] whitespace-nowrap"
+          >
+            <span>View Contacts ({contacts.length})</span>
+            <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+          </button>
+        </div>
+      </section>
     </div>
   );
 };

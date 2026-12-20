@@ -7,21 +7,19 @@ import {
   Upload,
 } from 'lucide-react';
 import {
-  exportAllAppData,
+  DATA_UPDATED_EVENT,
   getBackupReminderStatus,
   importAllAppData,
 } from '../../db/storage';
 import {useBackNavigationLayer} from '../../hooks/useBackNavigationLayer';
+import {exportAndSaveDeviceBackup} from '../../utils/backupExport';
 import {
-  buildBackupFilename,
+  FIXED_BACKUP_DISPLAY_LOCATION,
   parseAndValidateBackupJson,
-  serializeBackupPayload,
   type AppBackupPayload,
 } from '../../utils/backupLogic';
-import {shareOrDownloadFile} from '../../utils/exportFile';
 import {formatHistoryDate} from '../../utils/historyLogic';
 import {
-  BACKUP_EXPORT_TOAST,
   BACKUP_IMPORT_TOAST,
   showErrorToast,
   showSuccessToast,
@@ -60,6 +58,14 @@ export const BackupManager: React.FC<BackupManagerProps> = ({onBackupRestored}) 
 
   useEffect(() => {
     void refreshStatus();
+
+    const handleDataUpdated = () => {
+      void refreshStatus();
+    };
+    window.addEventListener(DATA_UPDATED_EVENT, handleDataUpdated);
+    return () => {
+      window.removeEventListener(DATA_UPDATED_EVENT, handleDataUpdated);
+    };
   }, []);
 
   const handleExportBackup = async () => {
@@ -68,30 +74,17 @@ export const BackupManager: React.FC<BackupManagerProps> = ({onBackupRestored}) 
     setStatusMessage('');
     setIsExporting(true);
     try {
-      const payload = await exportAllAppData();
-      const jsonText = serializeBackupPayload(payload);
-      const blob = new Blob([jsonText], {type: 'application/json'});
-      const filename = buildBackupFilename(payload.exportedAt);
-
-      const {outcome, savedFolder} = await shareOrDownloadFile(filename, blob, 'application/json', {
-        mode: 'download',
-        title: filename,
-        text: 'Siddhivinayak Agri Consultancy Full Device Backup',
-      });
-      if (outcome === 'cancelled') {
-        return;
-      }
-
+      const {payload, saved, toastMessage} = await exportAndSaveDeviceBackup();
       setLastBackupAt(payload.lastBackupAt);
       setShouldRemind(false);
+      const contactsCount = payload.contacts?.length ?? 0;
+      const summary = `${payload.products.length} products, ${payload.basalDoses.length} basal doses, ${contactsCount} contacts, ${payload.template ? '1 template' : 'no template'}, ${payload.history.length} history items`;
       setStatusMessage(
-        savedFolder
-          ? `Backup saved to ${savedFolder} folder (${filename}): ${payload.products.length} products, ${payload.basalDoses.length} basal doses, ${payload.template ? '1 template' : 'no template'}, ${payload.history.length} history items. Reminder reset for 7 days.`
-          : outcome === 'shared'
-            ? `Backup ready to save/share (${filename}): ${payload.products.length} products, ${payload.basalDoses.length} basal doses, ${payload.template ? '1 template' : 'no template'}, ${payload.history.length} history items.`
-            : `Backup exported (${filename}): ${payload.products.length} products, ${payload.basalDoses.length} basal doses, ${payload.template ? '1 template' : 'no template'}, ${payload.history.length} history items. Reminder reset for 7 days.`
+        saved.platform === 'native'
+          ? `Backup saved to ${FIXED_BACKUP_DISPLAY_LOCATION} (${summary}). Reminder reset for 7 days.`
+          : `Backup downloaded as ${saved.fileName} (${summary}). Reminder reset for 7 days.`
       );
-      showSuccessToast(BACKUP_EXPORT_TOAST);
+      showSuccessToast(toastMessage);
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Unable to export backup file.';
       setErrorMessage(message);
@@ -137,7 +130,8 @@ export const BackupManager: React.FC<BackupManagerProps> = ({onBackupRestored}) 
     setIsImporting(true);
     try {
       const {restoredUsername} = await importAllAppData(pendingImport);
-      const countSummary = `${pendingImport.products.length} products, ${pendingImport.basalDoses.length} basal doses, ${pendingImport.template ? '1 template' : 'no template'}, and ${pendingImport.history.length} history items`;
+      const contactsCount = pendingImport.contacts?.length ?? 0;
+      const countSummary = `${pendingImport.products.length} products, ${pendingImport.basalDoses.length} basal doses, ${contactsCount} contacts, ${pendingImport.template ? '1 template' : 'no template'}, and ${pendingImport.history.length} history items`;
       setPendingImport(null);
       await refreshStatus();
       onBackupRestored?.(restoredUsername);
@@ -167,20 +161,28 @@ export const BackupManager: React.FC<BackupManagerProps> = ({onBackupRestored}) 
             Full Device Backup &amp; Transfer
           </h2>
           <p className="text-xs sm:text-sm text-[#2B2118]/75">
-            Export one file containing login account, products, basal doses, A4 template, and full
-            history for mobile or PC transfer.
+            Export one file containing login account, products, basal doses, farmer contacts, A4
+            template, and full history for mobile or PC transfer.
           </p>
         </div>
       </div>
 
       {!loadingStatus && (
-        <p className="mt-3 text-xs font-medium text-[#2B2118]/75">
-          Last Backup:{' '}
-          <span className="font-bold text-[#5C0A1E]">
-            {lastBackupAt ? formatHistoryDate(lastBackupAt) : 'Not taken yet'}
-          </span>
-          {shouldRemind && ' · Reminder active (7+ days)'}
-        </p>
+        <div className="mt-3 space-y-1 text-xs font-medium text-[#2B2118]/75">
+          <p data-testid="settings-last-backup-text">
+            Last Backup:{' '}
+            <span className="font-bold text-[#5C0A1E]">
+              {lastBackupAt ? formatHistoryDate(lastBackupAt) : 'Not taken yet'}
+            </span>
+            {shouldRemind && ' · Reminder active (7+ days)'}
+          </p>
+          <p data-testid="settings-backup-location-text">
+            Backup Location:{' '}
+            <span className="font-semibold text-[#0B3D2E]">
+              {FIXED_BACKUP_DISPLAY_LOCATION}
+            </span>
+          </p>
+        </div>
       )}
 
       {errorMessage && (
@@ -245,8 +247,10 @@ export const BackupManager: React.FC<BackupManagerProps> = ({onBackupRestored}) 
             Overwrite current device data and restore this backup?
           </p>
           <p className="mt-1 text-xs leading-relaxed text-[#2B2118]/80">
-            Backup contains: {pendingImport.products.length} products,{' '}
+            Backup taken: {formatHistoryDate(pendingImport.exportedAt)}. Contains:{' '}
+            {pendingImport.products.length} products,{' '}
             {pendingImport.basalDoses.length} basal doses,{' '}
+            {pendingImport.contacts ? `${pendingImport.contacts.length} contacts, ` : ''}
             {pendingImport.template ? '1 A4 template' : 'no template'},{' '}
             {pendingImport.history.length} history items
             {pendingImport.authAccount ? `, and account "${pendingImport.authAccount.username}"` : ''}.

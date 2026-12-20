@@ -1,3 +1,4 @@
+import type {ContactRecord} from './contactLogic';
 import {
   filterAndSortCatalog,
   formatCleanNumber,
@@ -35,6 +36,8 @@ export const CATEGORY_FIXED_ORDER: readonly ScheduleCategory[] = ['spray', 'basa
 
 export interface ScheduleDraft {
   farmerName: string;
+  selectedContactId?: string | null;
+  selectedContactMobile?: string | null;
   category: ScheduleCategory | null;
   dates: ScheduleDateBlock[];
   basalDoses: ScheduleLineItem[];
@@ -707,6 +710,8 @@ export function clearAndSwitchScheduleCategory(
 
   return {
     farmerName: draft.farmerName,
+    ...(draft.selectedContactId ? {selectedContactId: draft.selectedContactId} : {}),
+    ...(draft.selectedContactMobile ? {selectedContactMobile: draft.selectedContactMobile} : {}),
     category: nextCategory,
     dates:
       existingTarget && existingTarget.length > 0
@@ -929,4 +934,35 @@ export function collectUsedCatalogIds(draft: ScheduleDraft): {
     basalIds: Array.from(basalSet),
   };
 }
+
+export function filterContactsForScheduleSearch(
+  contacts: readonly ContactRecord[],
+  query: string
+): ContactRecord[] {
+  if (contacts.length === 0) return [];
+  const normalizedQuery = query.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!normalizedQuery) return [];
+
+  return contacts.filter((contact) =>
+    contact.name.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase().includes(normalizedQuery)
+  );
+}
+
+export function selectContactInDraft(
+  draft: ScheduleDraft,
+  contact: Pick<ContactRecord, 'id' | 'name' | 'mobile'>
+): ScheduleDraft {
+  return {
+    ...draft,
+    farmerName: contact.name,
+    selectedContactId: contact.id,
+    selectedContactMobile: contact.mobile,
+  };
+}
+
+export function clearSelectedContactInDraft(draft: ScheduleDraft): ScheduleDraft {
+  const {selectedContactId: _id, selectedContactMobile: _mobile, ...rest} = draft;
+  return rest;
+}
+
 

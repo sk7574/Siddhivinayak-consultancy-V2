@@ -7,11 +7,13 @@ import {
   type StoredAccount,
 } from '../utils/authLogic';
 import {
+  BACKUP_REMINDER_SNOOZE_MS,
   BACKUP_SCHEMA_ID,
   getDaysSinceTimestamp,
   shouldShowBackupReminder,
   type AppBackupPayload,
 } from '../utils/backupLogic';
+import type {ContactRecord} from '../utils/contactLogic';
 import type {HistoryRecord} from '../utils/historyLogic';
 import type {FormulationType, ProductCategory, ProductRecord} from '../utils/productLogic';
 import type {ScheduleDraft} from '../utils/scheduleLogic';
@@ -26,12 +28,13 @@ import {
 } from '../utils/templateLogic';
 
 const DB_NAME = 'siddhivinayak_agri_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_AUTH = 'auth';
 const STORE_PRODUCTS = 'products';
 const STORE_BASAL_DOSES = 'basalDoses';
 const STORE_TEMPLATE = 'template';
 const STORE_HISTORY = 'history';
+const STORE_CONTACTS = 'contacts';
 const STORE_META = 'meta';
 const META_LAST_BACKUP_KEY = 'lastBackupAt';
 const META_SCHEDULE_FONT_KEY = 'scheduleFontPercent';
@@ -42,6 +45,7 @@ const META_SCHEDULE_START_LOCKED_KEY = 'scheduleStartPosLocked';
 const LS_ACCOUNT_KEY = 'sac_auth_account_v1';
 const LS_SESSION_KEY = 'sac_auth_session_v1';
 const LS_ACTIVE_SCHEDULE_DRAFT_KEY = 'sac_active_schedule_draft_v1';
+export const LS_BACKUP_REMINDER_SNOOZE_UNTIL_KEY = 'sac_backup_reminder_snooze_until_v1';
 
 export const DATA_UPDATED_EVENT = 'sac:data-updated';
 
@@ -77,6 +81,9 @@ function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains('history')) {
         db.createObjectStore('history', {keyPath: 'id'});
+      }
+      if (!db.objectStoreNames.contains(STORE_CONTACTS)) {
+        db.createObjectStore(STORE_CONTACTS, {keyPath: 'id'});
       }
       if (!db.objectStoreNames.contains('meta')) {
         db.createObjectStore('meta');
@@ -627,6 +634,79 @@ export async function deleteHistoryEntries(ids: readonly string[]): Promise<void
   emitDataUpdated();
 }
 
+export async function getAllContacts(): Promise<ContactRecord[]> {
+  const items = await idbGetAll<ContactRecord>(STORE_CONTACTS);
+  return items.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function addContact(input: {name: string; mobile: string}): Promise<ContactRecord> {
+  const now = Date.now();
+  const record: ContactRecord = {
+    id: generateRecordId('cnt'),
+    name: input.name,
+    mobile: input.mobile,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await idbPutRecord(STORE_CONTACTS, record);
+  emitDataUpdated();
+  return record;
+}
+
+export async function updateContact(
+  existing: ContactRecord,
+  input: {name: string; mobile: string}
+): Promise<ContactRecord> {
+  const updated: ContactRecord = {
+    ...existing,
+    name: input.name,
+    mobile: input.mobile,
+    updatedAt: Date.now(),
+  };
+  await idbPutRecord(STORE_CONTACTS, updated);
+  emitDataUpdated();
+  return updated;
+}
+
+export async function deleteContact(id: string): Promise<void> {
+  await idbDeleteRecord(STORE_CONTACTS, id);
+  emitDataUpdated();
+}
+
+export async function commitImportedContacts(
+  recordsToAdd: ReadonlyArray<{name: string; mobile: string}>
+): Promise<void> {
+  if (recordsToAdd.length === 0) {
+    return;
+  }
+
+  const db = await openDB();
+  const baseNow = Date.now();
+  const totalAdds = recordsToAdd.length;
+
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_CONTACTS, 'readwrite');
+    const store = tx.objectStore(STORE_CONTACTS);
+
+    recordsToAdd.forEach((item, index) => {
+      const createdAt = baseNow + (totalAdds - index);
+      const record: ContactRecord = {
+        id: generateRecordId('cnt'),
+        name: item.name,
+        mobile: item.mobile,
+        createdAt,
+        updatedAt: createdAt,
+      };
+      store.put(record);
+    });
+
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Failed to import contacts into IndexedDB'));
+  });
+
+  emitDataUpdated();
+}
+
 export async function getLastBackupAt(): Promise<number | null> {
   const val = await idbGet<number>(STORE_META, META_LAST_BACKUP_KEY);
   return typeof val === 'number' && Number.isFinite(val) ? val : null;
@@ -634,6 +714,32 @@ export async function getLastBackupAt(): Promise<number | null> {
 
 export async function setLastBackupAt(timestamp: number): Promise<void> {
   await idbPutOutOfLine(STORE_META, META_LAST_BACKUP_KEY, timestamp);
+}
+
+export function getBackupReminderSnoozeUntil(): number | null {
+  if (typeof localStorage === 'undefined') return null;
+  const val = readLocalJson<number>(LS_BACKUP_REMINDER_SNOOZE_UNTIL_KEY);
+  return typeof val === 'number' && Number.isFinite(val) ? val : null;
+}
+
+export function snoozeBackupReminderForOneDay(nowMs: number = Date.now()): number {
+  const snoozedUntil = nowMs + BACKUP_REMINDER_SNOOZE_MS;
+  if (typeof localStorage !== 'undefined') {
+    writeLocalJson(LS_BACKUP_REMINDER_SNOOZE_UNTIL_KEY, snoozedUntil);
+  }
+  emitDataUpdated();
+  return snoozedUntil;
+}
+
+export function clearBackupReminderSnooze(): void {
+  if (typeof localStorage === 'undefined') return;
+  removeLocal(LS_BACKUP_REMINDER_SNOOZE_UNTIL_KEY);
+}
+
+export async function recordBackupCompleted(timestamp: number): Promise<void> {
+  await setLastBackupAt(timestamp);
+  clearBackupReminderSnooze();
+  emitDataUpdated();
 }
 
 export async function getBackupReminderStatus(): Promise<{
@@ -732,19 +838,25 @@ export async function saveStartPositionSliderState(
   };
 }
 
-export async function exportAllAppData(): Promise<AppBackupPayload> {
-  const [idbAccount, products, basalDoses, template, history, sliderSettings] =
+export async function exportAllAppData(options?: {
+  persistTimestamp?: boolean;
+}): Promise<AppBackupPayload> {
+  const persistTimestamp = options?.persistTimestamp ?? true;
+  const [idbAccount, products, basalDoses, template, history, contacts, sliderSettings] =
     await Promise.all([
       idbGet<StoredAccount>(STORE_AUTH, 'account'),
       getAllProducts(),
       getAllBasalDoses(),
       getTemplateImage(),
       getAllHistory(),
+      getAllContacts(),
       getScheduleSliderSettings(),
     ]);
   const authAccount = idbAccount ?? readLocalJson<StoredAccount>(LS_ACCOUNT_KEY);
   const now = Date.now();
-  await setLastBackupAt(now);
+  if (persistTimestamp) {
+    await recordBackupCompleted(now);
+  }
 
   return {
     schema: BACKUP_SCHEMA_ID,
@@ -756,6 +868,7 @@ export async function exportAllAppData(): Promise<AppBackupPayload> {
     basalDoses,
     template,
     history,
+    contacts,
     scheduleFontPercent: sliderSettings.fontPercent,
     scheduleFontLocked: sliderSettings.fontLocked,
     scheduleStartPositionPercent: sliderSettings.startPositionPercent,
@@ -772,6 +885,7 @@ export async function importAllAppData(
     STORE_BASAL_DOSES,
     STORE_TEMPLATE,
     STORE_HISTORY,
+    STORE_CONTACTS,
     STORE_META,
     STORE_AUTH,
   ];
@@ -804,6 +918,14 @@ export async function importAllAppData(
     historyStore.clear();
     for (const item of payload.history) {
       historyStore.put(item);
+    }
+
+    if (Array.isArray(payload.contacts)) {
+      const contactsStore = tx.objectStore(STORE_CONTACTS);
+      contactsStore.clear();
+      for (const item of payload.contacts) {
+        contactsStore.put(item);
+      }
     }
 
     const metaStore = tx.objectStore(STORE_META);
@@ -853,6 +975,7 @@ export async function importAllAppData(
     }
   }
 
+  clearBackupReminderSnooze();
   emitDataUpdated();
 
   return {
@@ -866,10 +989,18 @@ export function loadActiveScheduleDraft(): ScheduleDraft | null {
   if (!raw || typeof raw !== 'object') return null;
   if (!Array.isArray(raw.dates)) return null;
   const farmerName = typeof raw.farmerName === 'string' ? raw.farmerName : '';
+  const selectedContactId =
+    typeof raw.selectedContactId === 'string' && raw.selectedContactId.trim().length > 0
+      ? raw.selectedContactId
+      : undefined;
+  const selectedContactMobile =
+    typeof raw.selectedContactMobile === 'string' && raw.selectedContactMobile.trim().length > 0
+      ? raw.selectedContactMobile
+      : undefined;
   const savedSections =
     raw.savedSections && typeof raw.savedSections === 'object' ? raw.savedSections : {};
   const hasSavedSections = Object.keys(savedSections).length > 0;
-  if (raw.dates.length === 0 && !farmerName.trim() && !hasSavedSections) {
+  if (raw.dates.length === 0 && !farmerName.trim() && !hasSavedSections && !selectedContactMobile) {
     return null;
   }
   const dates =
@@ -892,6 +1023,8 @@ export function loadActiveScheduleDraft(): ScheduleDraft | null {
         ];
   return {
     farmerName,
+    ...(selectedContactId ? {selectedContactId} : {}),
+    ...(selectedContactMobile ? {selectedContactMobile} : {}),
     category:
       raw.category === 'spray' || raw.category === 'basal' || raw.category === 'drip'
         ? raw.category

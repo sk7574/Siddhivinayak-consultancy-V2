@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   buildA4PreviewRenderKey,
-  buildImageOnlySharePayload,
   buildScheduleExportTitle,
   buildScheduleImageFilename,
   dataUrlToPngFile,
@@ -76,18 +75,6 @@ test('getHistoryItemExportNaming derives Farmer Name + DD-MM-YYYY title/fileName
     }),
     {title: 'Schedule', fileName: 'Schedule.png'}
   );
-});
-
-test('buildImageOnlySharePayload strictly includes only files and never text, title, or url', () => {
-  const fakeFile = {name: 'schedule.png', type: 'image/png'} as unknown as File;
-  const payload = buildImageOnlySharePayload(fakeFile);
-
-  assert.deepEqual(Object.keys(payload), ['files']);
-  assert.equal(payload.files?.length, 1);
-  assert.equal(payload.files?.[0], fakeFile);
-  assert.equal('text' in payload, false);
-  assert.equal('title' in payload, false);
-  assert.equal('url' in payload, false);
 });
 
 test('formatByteSize formats KB and MB readably', () => {

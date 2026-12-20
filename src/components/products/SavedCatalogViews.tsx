@@ -146,7 +146,7 @@ export const SavedProductsView: React.FC<SavedProductsViewProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-[#5C0A1E]" />
                   <h3 className="font-display text-base font-bold text-[#5C0A1E]">
-                    Category Baki Hai
+                    Category Pending
                   </h3>
                 </div>
                 <span className="text-xs font-bold text-[#5C0A1E]">

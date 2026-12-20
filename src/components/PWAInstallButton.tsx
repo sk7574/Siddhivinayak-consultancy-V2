@@ -3,18 +3,13 @@ import {CheckCircle2, Download, Smartphone} from 'lucide-react';
 import {useBackNavigationLayer} from '../hooks/useBackNavigationLayer';
 import {usePWAInstall} from '../hooks/usePWAInstall';
 
-interface PWAInstallButtonProps {
-  compact?: boolean;
-}
-
-export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({compact = false}) => {
+export const PWAInstallButton: React.FC = () => {
   const {isInstallable, isInstalled, isIOS, install} = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   useBackNavigationLayer(showIOSGuide, () => setShowIOSGuide(false));
 
   if (isInstalled) {
-    if (compact) return null;
     return (
       <div
         data-testid="pwa-installed-badge"
@@ -79,8 +74,6 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({compact = fal
       </>
     );
   }
-
-  if (compact) return null;
 
   return (
     <div className="space-y-1.5 text-sm text-[#2B2118]/80">

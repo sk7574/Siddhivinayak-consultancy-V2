@@ -180,11 +180,6 @@ export function getHistoryItemExportNaming(item: {
   };
 }
 
-export function buildImageOnlySharePayload(file: File): ShareData {
-  // Strictly image-only payload: never include text, title, or url
-  return {files: [file]};
-}
-
 export function formatByteSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
   if (bytes < 1024 * 1024) {

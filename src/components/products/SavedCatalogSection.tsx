@@ -9,6 +9,7 @@ import {
 import {useBackNavigationLayer} from '../../hooks/useBackNavigationLayer';
 import type {ProductImportCategory} from '../../utils/productImportLogic';
 import {
+  CATEGORY_REQUIRED_ERROR_MESSAGE,
   DOSE_VALUE_ERROR_MESSAGE,
   buildDuplicateProductNameMessage,
   findDuplicateCatalogItemByName,
@@ -529,7 +530,7 @@ export const SavedCatalogSection: React.FC<SavedCatalogSectionProps> = ({
                 basisCategory={editing.kind === 'basal' ? 'basal' : null}
                 onCategoryChange={(cat) => {
                   setEditCategory(cat);
-                  if (editError === 'Pehle Spray ya Drip select karo') {
+                  if (editError === CATEGORY_REQUIRED_ERROR_MESSAGE) {
                     setEditError(null);
                   }
                 }}

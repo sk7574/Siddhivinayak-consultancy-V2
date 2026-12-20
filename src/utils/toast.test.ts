@@ -16,20 +16,20 @@ import {
 } from './toast';
 
 test('toast message formatters produce exact requested messages with names, counts, and filenames', () => {
-  assert.equal(formatProductAddToast('Copper 50'), 'Copper 50 — Product Add Successful ✓');
-  assert.equal(formatProductUpdateToast('Copper 50'), 'Copper 50 — Product update Successful ✓');
-  assert.equal(formatProductDeleteToast('Copper 50'), 'Copper 50 — Product delete Successful✓');
-  assert.equal(formatScheduleSaveToast('Spray'), 'Spray — Schedule save Successful ✓');
-  assert.equal(formatHistoryDeleteToast(1), 'History delete Successful ✓');
-  assert.equal(formatHistoryDeleteToast(3), '3 history delete Successful ✓');
-  assert.equal(SCHEDULE_SHARE_TOAST, 'Schedule file Successful ✓');
+  assert.equal(formatProductAddToast('Copper 50'), 'Copper 50 — Product added successfully ✓');
+  assert.equal(formatProductUpdateToast('Copper 50'), 'Copper 50 — Product updated successfully ✓');
+  assert.equal(formatProductDeleteToast('Copper 50'), 'Copper 50 — Product deleted successfully ✓');
+  assert.equal(formatScheduleSaveToast('Spray'), 'Spray — Schedule saved successfully ✓');
+  assert.equal(formatHistoryDeleteToast(1), 'History item deleted successfully ✓');
+  assert.equal(formatHistoryDeleteToast(3), '3 history items deleted successfully ✓');
+  assert.equal(SCHEDULE_SHARE_TOAST, 'Schedule exported successfully ✓');
   assert.equal(
     formatDownloadToast('रमेश_पाटील_18Dec2026.png'),
-    'रमेश_पाटील_18Dec2026.png — Download Successful ✓'
+    'रमेश_पाटील_18Dec2026.png — Downloaded successfully ✓'
   );
-  assert.equal(BACKUP_EXPORT_TOAST, 'Backup export Successful ✓');
-  assert.equal(BACKUP_IMPORT_TOAST, 'Backup import Successful ✓');
-  assert.equal(SETTINGS_SAVE_TOAST, 'Setting save Successful ✓');
+  assert.equal(BACKUP_EXPORT_TOAST, 'Backup exported successfully ✓');
+  assert.equal(BACKUP_IMPORT_TOAST, 'Backup imported successfully ✓');
+  assert.equal(SETTINGS_SAVE_TOAST, 'Settings saved successfully ✓');
 });
 
 test('toast controller replaces active toast immediately without stacking and auto-dismisses after duration', async () => {

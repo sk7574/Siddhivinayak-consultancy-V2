@@ -9,6 +9,7 @@ import {
   getAllProducts,
 } from '../../db/storage';
 import {
+  CATEGORY_REQUIRED_ERROR_MESSAGE,
   DOSE_VALUE_ERROR_MESSAGE,
   buildDuplicateProductNameMessage,
   findDuplicateCatalogItemByName,
@@ -299,7 +300,7 @@ export const ProductsTab: React.FC = () => {
                 category={productCategory}
                 onCategoryChange={(cat) => {
                   setProductCategory(cat);
-                  if (productFormError === 'Pehle Spray ya Drip select karo') {
+                  if (productFormError === CATEGORY_REQUIRED_ERROR_MESSAGE) {
                     setProductFormError(null);
                   }
                 }}

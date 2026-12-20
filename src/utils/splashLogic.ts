@@ -15,15 +15,3 @@ export function shouldShowLaunchSplash(search?: string): boolean {
   const params = new URLSearchParams(normalized);
   return params.get('autostart') !== '1';
 }
-
-export function getSplashTimings(): {
-  holdMs: number;
-  fadeMs: number;
-  totalMs: number;
-} {
-  return {
-    holdMs: SPLASH_HOLD_MS,
-    fadeMs: SPLASH_FADE_MS,
-    totalMs: SPLASH_TOTAL_MS,
-  };
-}

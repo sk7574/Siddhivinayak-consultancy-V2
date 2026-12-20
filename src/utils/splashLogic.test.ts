@@ -6,7 +6,6 @@ import {
   SPLASH_HOLD_MS,
   SPLASH_IMAGE_SRC,
   SPLASH_TOTAL_MS,
-  getSplashTimings,
   shouldShowLaunchSplash,
 } from './splashLogic';
 
@@ -16,11 +15,8 @@ test('splash assets point to exact local public/assets files for offline use', (
 });
 
 test('splash screen timing holds and fades smoothly around 2.5 seconds total', () => {
-  const timings = getSplashTimings();
-  assert.equal(timings.holdMs, SPLASH_HOLD_MS);
-  assert.equal(timings.fadeMs, SPLASH_FADE_MS);
-  assert.equal(timings.totalMs, SPLASH_TOTAL_MS);
-  assert.equal(timings.totalMs, 2500);
+  assert.equal(SPLASH_HOLD_MS + SPLASH_FADE_MS, SPLASH_TOTAL_MS);
+  assert.equal(SPLASH_TOTAL_MS, 2500);
 });
 
 test('shouldShowLaunchSplash shows by default and skips only on ?autostart=1', () => {

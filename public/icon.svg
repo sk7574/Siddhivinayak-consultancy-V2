@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#5C0A1E"/>
-  <rect x="28" y="28" width="456" height="456" rx="76" fill="none" stroke="#C9A227" stroke-width="10"/>
-  <circle cx="256" cy="240" r="108" fill="#0B3D2E" stroke="#C9A227" stroke-width="10"/>
-  <path d="M256 106 C238 128, 232 146, 256 154 C280 146, 274 128, 256 106 Z" fill="#C9A227"/>
-  <circle cx="256" cy="246" r="56" fill="#5C0A1E" stroke="#E8D5A3" stroke-width="6"/>
-  <path d="M256 206 C268 232, 286 244, 256 286 C226 244, 244 232, 256 206 Z" fill="#E8D5A3"/>
-  <text x="256" y="422" text-anchor="middle" font-family="Georgia, serif" font-weight="700" font-size="44" fill="#E8D5A3" letter-spacing="4">SAC</text>
-</svg>

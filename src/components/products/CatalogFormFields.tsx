@@ -160,7 +160,7 @@ export const CatalogFormFields: React.FC<CatalogFormFieldsProps> = ({
             data-testid={`${idPrefix}-dose-label`}
             className="text-sm font-semibold text-[#2B2118]"
           >
-            {activeBasis ? activeBasis.formFieldLabel : 'Dose / Praman'}
+            {activeBasis ? activeBasis.formFieldLabel : 'Dose'}
           </label>
           {livePreview && (
             <span

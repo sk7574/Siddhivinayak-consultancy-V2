@@ -211,10 +211,10 @@ export function findAnyDuplicateDatePair(
 
 export function buildDuplicateDateWarningMessage(category: ScheduleCategory | null): string {
   const label = getScheduleCategoryLabel(category);
-  return `Ye date ${label} me pehle se hai`;
+  return `This date is already added in ${label}.`;
 }
 
-export const DUPLICATE_PRODUCT_WARNING_MESSAGE = 'This Product Is Allready Available In This Date';
+export const DUPLICATE_PRODUCT_WARNING_MESSAGE = 'This product is already added for this date.';
 
 function normalizeProductNameKey(name: string): string {
   return name.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -385,30 +385,6 @@ export function getLineDisplayDose(item: ScheduleLineItem): string {
   return formatSmartDose(item.doseValue, item.formulation);
 }
 
-export interface ScheduleSummary {
-  totalDates: number;
-  sprayCount: number;
-  basalCount: number;
-  dripCount: number;
-}
-
-export function getScheduleSummary(draft: ScheduleDraft): ScheduleSummary {
-  let sprayCount = 0;
-  let basalDateCount = 0;
-  let dripCount = 0;
-  for (const d of draft.dates) {
-    sprayCount += d.sprayProducts.length;
-    basalDateCount += (d.basalProducts ?? []).length;
-    dripCount += d.dripProducts.length;
-  }
-  return {
-    totalDates: draft.dates.length,
-    sprayCount,
-    basalCount: basalDateCount + draft.basalDoses.length,
-    dripCount,
-  };
-}
-
 export function filterStrictCategoryProducts(
   products: readonly ProductRecord[],
   basalDoses: readonly ProductRecord[],
@@ -514,14 +490,14 @@ function buildDoseIssue(
   const categoryLabel = getScheduleCategoryLabel(category);
   const isEmpty = item.doseRaw.trim() === '';
   const reason: 'zero' | 'empty' = isEmpty ? 'empty' : 'zero';
-  const problemText = isEmpty ? 'empty hai' : '0 hai';
+  const doseStateText = isEmpty ? 'empty' : '0';
   return {
     category,
     categoryLabel,
     dateLabel,
     productName: item.name,
     reason,
-    message: `Warning: ${categoryLabel} - ${dateLabel} - ${item.name} ka dose ${problemText}`,
+    message: `Warning: ${categoryLabel} - ${dateLabel} - ${item.name} dose is ${doseStateText}. Please enter a valid dose.`,
   };
 }
 
@@ -759,14 +735,6 @@ export function switchScheduleCategoryDirect(
     basalDoses: [],
     savedSections: nextSaved,
   };
-}
-
-export function switchScheduleCategoryAndClear(
-  draft: ScheduleDraft,
-  nextCategory: ScheduleCategory,
-  freshDateId: string
-): ScheduleDraft {
-  return clearAndSwitchScheduleCategory(draft, nextCategory, freshDateId);
 }
 
 export function deleteSavedCategoryFromDraft(

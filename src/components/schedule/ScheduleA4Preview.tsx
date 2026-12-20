@@ -537,7 +537,7 @@ export const ScheduleA4Preview: React.FC<ScheduleA4PreviewProps> = ({
           >
             <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
             <span>
-              Font bada hai, content A4 se bahar ja raha hai. Font kam karo ya dates kam karo.
+              The font size is too large for one A4 page. Please reduce the font size or remove some dates.
             </span>
           </div>
         )}

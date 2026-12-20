@@ -24,7 +24,6 @@ import {
   getFirstScheduleDateAcrossDraft,
   getLineDisplayDose,
   getSavedCategoriesInOrder,
-  getScheduleSummary,
   getScheduleZeroOrEmptyDoseIssues,
   hasScheduleCategoryProgress,
   hasUnsavedCategoryProgress,
@@ -38,7 +37,6 @@ import {
   resetLineDoseToOriginal,
   saveAndSwitchScheduleCategory,
   searchAndSortScheduleProducts,
-  switchScheduleCategoryAndClear,
   switchScheduleCategoryDirect,
   updateDateBlockText,
   updateLineTemporaryDose,
@@ -220,7 +218,7 @@ test('switching category detects progress and clears previous category selection
   draft = addProductToDateBlock(draft, 'date_1', 'spray', SAMPLE_SPRAY_POWDER, 'line_1');
   assert.equal(hasScheduleCategoryProgress(draft), true);
 
-  const switched = switchScheduleCategoryAndClear(draft, 'drip', 'date_fresh');
+  const switched = clearAndSwitchScheduleCategory(draft, 'drip', 'date_fresh');
   assert.equal(switched.category, 'drip');
   assert.equal(switched.farmerName, 'Ganesh Patil');
   assert.equal(switched.dates.length, 1);
@@ -228,24 +226,6 @@ test('switching category detects progress and clears previous category selection
   assert.equal(switched.dates[0].sprayProducts.length, 0);
   assert.equal(switched.dates[0].dripProducts.length, 0);
   assert.equal(switched.dates[0].basalProducts.length, 0);
-});
-
-test('multi-date Spray, Drip, and Basal date-wise selection tracks totals accurately', () => {
-  let draft = createInitialScheduleDraft('date_1', 'spray');
-  draft = updateDateBlockText(draft, 'date_1', '20 Dec 2026');
-  draft = addProductToDateBlock(draft, 'date_1', 'spray', SAMPLE_SPRAY_POWDER, 'line_1');
-  draft = addNextDateBlock(draft, 'date_2');
-  draft = updateDateBlockText(draft, 'date_2', '27 Dec 2026');
-  draft = addProductToDateBlock(draft, 'date_2', 'spray', SAMPLE_SPRAY_POWDER, 'line_2');
-  draft = addProductToDateBlock(draft, 'date_2', 'basal', SAMPLE_BASAL, 'line_b1');
-
-  const summary = getScheduleSummary(draft);
-  assert.deepEqual(summary, {
-    totalDates: 2,
-    sprayCount: 2,
-    basalCount: 1,
-    dripCount: 0,
-  });
 });
 
 test('temporary dose edit updates farmer schedule smart unit without mutating original ProductRecord', () => {
@@ -439,7 +419,7 @@ test('zero or empty temporary dose never retains old doseValue and reports exact
   const currentIssues = getScheduleZeroOrEmptyDoseIssues(draft, {scope: 'current'});
   assert.deepEqual(
     currentIssues.map((i) => i.message),
-    ['Warning: Spray - 19/06/2026 - Humic Acid ka dose 0 hai']
+    ['Warning: Spray - 19/06/2026 - Humic Acid dose is 0. Please enter a valid dose.']
   );
 
   // Build valid spray, switch to drip, add empty dose and negative/zero basal
@@ -463,7 +443,7 @@ test('zero or empty temporary dose never retains old doseValue and reports exact
   const allIssues = getScheduleZeroOrEmptyDoseIssues(draft);
   assert.deepEqual(
     allIssues.map((i) => i.message),
-    ['Warning: Drip - 21/06/2026 - Humic Gold Liquid ka dose empty hai']
+    ['Warning: Drip - 21/06/2026 - Humic Gold Liquid dose is empty. Please enter a valid dose.']
   );
 });
 
@@ -534,9 +514,9 @@ test('duplicate date detection blocks same date within same category across form
   assert.equal(findDuplicateDateInDates(draft.dates, 'd2', '19/06/2026')?.id, 'd1');
 
   // Warning messages match exact category names
-  assert.equal(buildDuplicateDateWarningMessage('spray'), 'Ye date Spray me pehle se hai');
-  assert.equal(buildDuplicateDateWarningMessage('basal'), 'Ye date Basal Dose me pehle se hai');
-  assert.equal(buildDuplicateDateWarningMessage('drip'), 'Ye date Drip me pehle se hai');
+  assert.equal(buildDuplicateDateWarningMessage('spray'), 'This date is already added in Spray.');
+  assert.equal(buildDuplicateDateWarningMessage('basal'), 'This date is already added in Basal Dose.');
+  assert.equal(buildDuplicateDateWarningMessage('drip'), 'This date is already added in Drip.');
 
   // Save Spray and switch to Basal Dose -> same 19/06/2026 is allowed in Basal Dose and Drip
   draft = saveAndSwitchScheduleCategory(draft, 'basal', 'b1');
@@ -559,7 +539,7 @@ test('duplicate product rule blocks same product in same date while allowing it 
     updatedAt: 100,
   };
 
-  assert.equal(DUPLICATE_PRODUCT_WARNING_MESSAGE, 'This Product Is Allready Available In This Date');
+  assert.equal(DUPLICATE_PRODUCT_WARNING_MESSAGE, 'This product is already added for this date.');
 
   let draft = createInitialScheduleDraft('d1', 'spray');
   draft = updateDateBlockText(draft, 'd1', '19 Jun 2026');

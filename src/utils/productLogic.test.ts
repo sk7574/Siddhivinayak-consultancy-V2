@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  CATEGORY_REQUIRED_ERROR_MESSAGE,
   DEFAULT_SAVED_LIST_LIMIT,
   DOSE_BASIS_BY_CATEGORY,
   DOSE_VALUE_ERROR_MESSAGE,
@@ -45,7 +46,7 @@ test('validateProductInput validates required fields, mandatory category, and tr
   assert.deepEqual(missingCategory, {
     ok: false,
     field: 'category',
-    error: 'Pehle Spray ya Drip select karo',
+    error: CATEGORY_REQUIRED_ERROR_MESSAGE,
   });
 
   const missingName = validateProductInput({
@@ -306,11 +307,11 @@ test('filterAndSortCatalog filters live by name and sorts by az, za, recent_adde
 });
 
 test('buildDuplicateProductNameMessage returns exact category-specific warnings', () => {
-  assert.equal(buildDuplicateProductNameMessage('Spray'), 'Ye Product Spray Me Pehle Se Hai');
-  assert.equal(buildDuplicateProductNameMessage('Drip'), 'Ye Product Drip Me Pehle Se Hai');
+  assert.equal(buildDuplicateProductNameMessage('Spray'), 'This product is already saved in Spray.');
+  assert.equal(buildDuplicateProductNameMessage('Drip'), 'This product is already saved in Drip.');
   assert.equal(
     buildDuplicateProductNameMessage('Basal Dose'),
-    'Ye Product Basal Dose Me Pehle Se Hai'
+    'This product is already saved in Basal Dose.'
   );
 });
 

@@ -8,40 +8,40 @@ export interface ToastItem {
 
 export const TOAST_DURATION_MS = 2500;
 
-export const SCHEDULE_SHARE_TOAST = 'Schedule file Successful ✓';
-export const BACKUP_EXPORT_TOAST = 'Backup export Successful ✓';
-export const BACKUP_IMPORT_TOAST = 'Backup import Successful ✓';
-export const SETTINGS_SAVE_TOAST = 'Setting save Successful ✓';
+export const SCHEDULE_SHARE_TOAST = 'Schedule exported successfully ✓';
+export const BACKUP_EXPORT_TOAST = 'Backup exported successfully ✓';
+export const BACKUP_IMPORT_TOAST = 'Backup imported successfully ✓';
+export const SETTINGS_SAVE_TOAST = 'Settings saved successfully ✓';
 
 export function formatProductAddToast(name?: string): string {
   const clean = name?.trim() ?? '';
-  return clean ? `${clean} — Product Add Successful ✓` : 'Product Add Successful ✓';
+  return clean ? `${clean} — Product added successfully ✓` : 'Product added successfully ✓';
 }
 
 export function formatProductUpdateToast(name?: string): string {
   const clean = name?.trim() ?? '';
-  return clean ? `${clean} — Product update Successful ✓` : 'Product update Successful ✓';
+  return clean ? `${clean} — Product updated successfully ✓` : 'Product updated successfully ✓';
 }
 
 export function formatProductDeleteToast(name?: string): string {
   const clean = name?.trim() ?? '';
-  return clean ? `${clean} — Product delete Successful✓` : 'Product delete Successful✓';
+  return clean ? `${clean} — Product deleted successfully ✓` : 'Product deleted successfully ✓';
 }
 
 export function formatScheduleSaveToast(categoryLabel?: string): string {
   const clean = categoryLabel?.trim() ?? '';
-  return clean ? `${clean} — Schedule save Successful ✓` : 'Schedule save Successful ✓';
+  return clean ? `${clean} — Schedule saved successfully ✓` : 'Schedule saved successfully ✓';
 }
 
 export function formatHistoryDeleteToast(count: number): string {
   return count <= 1
-    ? 'History delete Successful ✓'
-    : `${count} history delete Successful ✓`;
+    ? 'History item deleted successfully ✓'
+    : `${count} history items deleted successfully ✓`;
 }
 
 export function formatDownloadToast(fileName?: string): string {
   const clean = fileName?.trim() ?? '';
-  return clean ? `${clean} — Download Successful ✓` : 'Download Successful ✓';
+  return clean ? `${clean} — Downloaded successfully ✓` : 'Downloaded successfully ✓';
 }
 
 type ToastListener = (toast: ToastItem | null) => void;

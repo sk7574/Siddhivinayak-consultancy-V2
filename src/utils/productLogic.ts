@@ -105,7 +105,8 @@ export function formatSmartDose(doseValue: number, formulation: FormulationType)
   return `${formatCleanNumber(doseValue / 1000)} LTR`;
 }
 
-export const DOSE_VALUE_ERROR_MESSAGE = 'Dose Value Is 0 Chnge Before It';
+export const DOSE_VALUE_ERROR_MESSAGE = 'Dose cannot be 0. Please enter a valid dose.';
+export const CATEGORY_REQUIRED_ERROR_MESSAGE = 'Please select Spray or Drip first.';
 
 export function isValidPositiveDoseRaw(doseRaw: string): boolean {
   const trimmed = doseRaw.trim();
@@ -131,7 +132,7 @@ export function validateProductInput(
   | {ok: false; error: string; field?: 'category' | 'name' | 'dose' | 'formulation'} {
   if (options.requireCategory) {
     if (input.category !== 'Spray' && input.category !== 'Drip') {
-      return {ok: false, field: 'category', error: 'Pehle Spray ya Drip select karo'};
+      return {ok: false, field: 'category', error: CATEGORY_REQUIRED_ERROR_MESSAGE};
     }
   }
 
@@ -250,7 +251,7 @@ export function normalizeProductNameForMatch(name: string): string {
 }
 
 export function buildDuplicateProductNameMessage(category: CatalogDuplicateCategory): string {
-  return `Ye Product ${category} Me Pehle Se Hai`;
+  return `This product is already saved in ${category}.`;
 }
 
 export function findDuplicateCatalogItemByName(

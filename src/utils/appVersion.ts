@@ -4,7 +4,8 @@ import {Capacitor} from '@capacitor/core';
 declare const __APP_VERSION__: string | undefined;
 
 export const DEFAULT_FALLBACK_APP_VERSION = '1.0';
-export const BASE_VERSION_TENTHS = 10; // Represents 1.0
+export const FIXED_MAJOR_VERSION = 1;
+export const DEFAULT_MINOR_OFFSET = 0;
 export const DEFAULT_BUILD_NUMBER_OFFSET = 0;
 export const DEFAULT_VERSION_CODE_OFFSET = 10;
 
@@ -28,7 +29,8 @@ export function formatOneDecimalVersion(rawVersion?: string | null): string {
 export function calculateBuildVersion(
   buildNumberInput: number | string | undefined,
   options?: {
-    baseTenths?: number;
+    majorVersion?: number;
+    minorOffset?: number;
     buildNumberOffset?: number;
     versionCodeOffset?: number;
   }
@@ -39,13 +41,13 @@ export function calculateBuildVersion(
       : Number.parseInt(String(buildNumberInput ?? '1'), 10);
   const buildNum = Number.isFinite(parsed) && parsed > 0 ? parsed : 1;
 
-  const baseTenths = options?.baseTenths ?? BASE_VERSION_TENTHS;
+  const majorVersion = options?.majorVersion ?? FIXED_MAJOR_VERSION;
+  const minorOffset = options?.minorOffset ?? DEFAULT_MINOR_OFFSET;
   const buildOffset = options?.buildNumberOffset ?? DEFAULT_BUILD_NUMBER_OFFSET;
   const codeOffset = options?.versionCodeOffset ?? DEFAULT_VERSION_CODE_OFFSET;
 
   const step = Math.max(1, buildNum + buildOffset);
-  const totalTenths = baseTenths + step;
-  const versionName = `${Math.floor(totalTenths / 10)}.${totalTenths % 10}`;
+  const versionName = `${majorVersion}.${minorOffset + step}`;
   const versionCode = codeOffset + step;
 
   return {versionName, versionCode};
